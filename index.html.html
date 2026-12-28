@@ -370,6 +370,34 @@
     .toast-info { background: #1e293b; }
     .toast-warn { background: #d97706; }
 
+    /* =========================================================================
+       WELCOME SETUP SCREEN
+       ========================================================================= */
+    .welcome-overlay {
+      position: fixed; inset: 0; z-index: 55;
+      background: var(--bg);
+      overflow-y: auto;
+      padding: calc(18px + env(safe-area-inset-top, 0px)) 14px calc(30px + env(safe-area-inset-bottom, 0px));
+    }
+    .welcome-inner {
+      max-width: 560px; margin: 0 auto;
+      display: flex; flex-direction: column; gap: 14px;
+    }
+    .welcome-hero {
+      background: var(--header-bg); color: #fff;
+      border-radius: var(--radius-lg); padding: 18px 16px;
+      box-shadow: var(--shadow-md);
+    }
+    .choice-card {
+      padding: 10px 8px; border-radius: 12px; text-align: center;
+      border: 1.5px solid var(--border); background: var(--surface-alt);
+      display: flex; flex-direction: column; gap: 2px; align-items: center;
+      font-size: 12px; font-weight: 700;
+    }
+    .choice-card.active {
+      background: var(--primary-soft); border-color: var(--primary); color: var(--primary);
+    }
+
     .hidden { display: none !important; }
   </style>
 </head>
@@ -387,7 +415,7 @@
       </div>
       <div class="row" style="gap:6px;">
         <div class="header-pill">
-          <span id="header-cal-rem">2,150 left</span>
+          <span id="header-cal-rem">—</span>
           <span style="opacity:0.45">|</span>
           <span id="header-prot-logged">0g P</span>
         </div>
@@ -419,7 +447,8 @@
     </div>
   </div>
 
-  <!-- Modal & Toast Roots -->
+  <!-- Welcome, Modal & Toast Roots -->
+  <div id="welcome-root" class="welcome-overlay hidden"></div>
   <div id="modal-root" class="modal-backdrop hidden" onclick="window.app.handleModalBackdrop(event)"></div>
   <div id="toast-root" class="toast-wrap"></div>
 
@@ -454,9 +483,9 @@
       'use strict';
 
       // =========================================================================
-      // 1. iOS HOME SCREEN ICON GENERATOR (180x180, 192x192, 512x512) & MANIFEST
+      // 1. iOS HOME SCREEN ICON & MANIFEST (RAM-OPTIMIZED SINGLE CANVAS)
       // =========================================================================
-      let cachedIcon180DataUrl = '';
+      let manifestBlobUrl = null;
 
       function renderAppIconDataUrl(size) {
         const canvas = document.createElement('canvas');
@@ -464,14 +493,12 @@
         canvas.height = size;
         const ctx = canvas.getContext('2d');
 
-        // Opaque full-square teal gradient (NO pre-rounded corners, NO transparent pixels)
         const grad = ctx.createLinearGradient(0, 0, size, size);
         grad.addColorStop(0, '#0f766e');
         grad.addColorStop(1, '#0d9488');
         ctx.fillStyle = grad;
         ctx.fillRect(0, 0, size, size);
 
-        // Subtle radial highlight
         const glow = ctx.createRadialGradient(size * 0.25, size * 0.2, size * 0.05, size * 0.5, size * 0.5, size * 0.75);
         glow.addColorStop(0, 'rgba(255,255,255,0.16)');
         glow.addColorStop(1, 'rgba(255,255,255,0)');
@@ -483,7 +510,6 @@
         ctx.lineCap = 'round';
         ctx.lineJoin = 'round';
 
-        // Minimalist crisp white leaf outline
         ctx.lineWidth = size * 0.045;
         ctx.beginPath();
         ctx.moveTo(size * 0.5, size * 0.16);
@@ -491,8 +517,6 @@
         ctx.bezierCurveTo(size * 0.18, size * 0.42, size * 0.26, size * 0.18, size * 0.5, size * 0.16);
         ctx.stroke();
 
-        // Crisp white dumbbell emblem inside leaf
-        ctx.lineWidth = size * 0.045;
         ctx.beginPath();
         ctx.moveTo(size * 0.35, size * 0.42);
         ctx.lineTo(size * 0.65, size * 0.42);
@@ -506,23 +530,24 @@
         ctx.lineTo(size * 0.62, size * 0.50);
         ctx.stroke();
 
-        // "DF" accent at bottom
         ctx.font = `900 ${Math.round(size * 0.16)}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText('DF', size * 0.5, size * 0.83);
 
-        return canvas.toDataURL('image/png');
+        const dataUrl = canvas.toDataURL('image/png');
+        // Immediately free canvas backing buffer from RAM
+        canvas.width = 0;
+        canvas.height = 0;
+        return dataUrl;
       }
 
       function initPwaIconsAndManifest() {
         try {
-          cachedIcon180DataUrl = renderAppIconDataUrl(180);
-          const icon192 = renderAppIconDataUrl(192);
-          const icon512 = renderAppIconDataUrl(512);
-
+          // Single 180x180 PNG reused for Apple Touch Icon & Web App Manifest to save mobile RAM
+          const iconDataUrl = renderAppIconDataUrl(180);
           const appleLink = document.getElementById('apple-touch-icon-link');
-          if (appleLink) appleLink.href = cachedIcon180DataUrl;
+          if (appleLink) appleLink.href = iconDataUrl;
 
           const manifest = {
             name: 'Daily Fit Tracker',
@@ -531,22 +556,23 @@
             background_color: '#f8fafc',
             theme_color: '#0f766e',
             start_url: '.',
-            icons: [
-              { src: icon192, sizes: '192x192', type: 'image/png' },
-              { src: icon512, sizes: '512x512', type: 'image/png' }
-            ]
+            icons: [{ src: iconDataUrl, sizes: '180x180', type: 'image/png' }]
           };
-          const blob = new Blob([JSON.stringify(manifest)], { type: 'application/manifest+json' });
+          if (manifestBlobUrl) URL.revokeObjectURL(manifestBlobUrl);
+          manifestBlobUrl = URL.createObjectURL(new Blob([JSON.stringify(manifest)], { type: 'application/manifest+json' }));
           const manifestLink = document.getElementById('pwa-manifest-link');
-          if (manifestLink) manifestLink.href = URL.createObjectURL(blob);
+          if (manifestLink) manifestLink.href = manifestBlobUrl;
         } catch (e) {}
       }
 
       // =========================================================================
-      // 2. CONSTANTS, AISLES, 18 PRESET MEALS, 35+ EXERCISES & 5 WORKOUT PLANS
+      // 2. CONSTANTS, THEME, MEALS, EXERCISES & WORKOUT PLANS (NO PERSONAL DATA)
       // =========================================================================
       const STORAGE_KEY = 'dailyFitTracker_v3';
       const THEME_KEY = 'dailyFitTheme';
+      const MAX_HISTORY_ITEMS = 120;
+      const MAX_WEIGHT_ITEMS = 365;
+      const MAX_DAYS_STORED = 180;
 
       function getInitialTheme() {
         try {
@@ -593,18 +619,19 @@
         { key: 'breakfast', label: 'Breakfast', defaultCat: 'Breakfast' },
         { key: 'amSnack', label: 'Mid-Morning Snack', defaultCat: 'Snack' },
         { key: 'lunch', label: 'Lunch', defaultCat: 'Lunch/Dinner' },
-        { key: 'pmSnack', label: 'Pre-Workout Snack', defaultCat: 'Snack' },
+        { key: 'pmSnack', label: 'Afternoon Snack', defaultCat: 'Snack' },
         { key: 'dinner', label: 'Dinner', defaultCat: 'Lunch/Dinner' }
       ];
 
       const GOAL_PRESETS = [
-        { label: 'Steady Cut', calories: 2150, protein: 175, fat: 45 },
-        { label: 'Moderate Cut', calories: 2350, protein: 175, fat: 50 },
-        { label: 'Maintenance', calories: 2700, protein: 175, fat: 60 }
+        { id: 'cut', label: 'Fat Loss', calories: 1900, protein: 160, fat: 45 },
+        { id: 'steady', label: 'Steady Cut', calories: 2150, protein: 175, fat: 45 },
+        { id: 'maintain', label: 'Maintenance', calories: 2450, protein: 165, fat: 55 }
       ];
 
+      const WALK_PRESETS = ['Daily Walk', 'Dog Walk', 'Morning Walk', 'Evening Walk'];
+
       const PRESET_MEALS = [
-        // ---- BREAKFASTS (5) ----
         {
           id: 'bf_banana_oats',
           title: 'Caramelized Banana Protein Oatmeal',
@@ -671,7 +698,7 @@
           steps: [
             'Add almond milk, rolled oats, baby spinach, banana, protein powder, and a handful of ice to a blender.',
             'Blend on high for 45–60 seconds until completely smooth.',
-            'Pour into an insulated tumbler for an easy commute breakfast.'
+            'Pour into an insulated tumbler for an easy grab-and-go breakfast.'
           ],
           coachTip: 'Avoid cocoa powder or citrus juices in smoothies; baby spinach blends invisibly with zero acid.'
         },
@@ -695,7 +722,7 @@
             'Pour in egg whites and scramble gently until set.',
             'Pile onto two slices of toasted whole-grain bread.'
           ],
-          coachTip: 'Great high-protein option when you want savory fuel before a 7:30 AM workday.'
+          coachTip: 'Great high-protein option when you want savory fuel before a busy workday.'
         },
         {
           id: 'bf_melon_oats',
@@ -720,8 +747,6 @@
           ],
           coachTip: 'Whisking egg whites into hot oats adds 20g of virtually fat-free protein without protein powder.'
         },
-
-        // ---- SNACKS (5) ----
         {
           id: 'sn_turkey_cakes',
           title: 'Lean Turkey Breast & Plain Rice Cakes',
@@ -740,7 +765,7 @@
             'Layer sliced lean deli turkey breast onto two plain rice cakes.',
             'Top with crisp cucumber rounds and a pinch of dried herbs.'
           ],
-          coachTip: 'Crisp, zero-prep 10:30 AM desk snack that keeps blood sugar steady until lunch.'
+          coachTip: 'Crisp, zero-prep mid-morning snack that keeps energy steady until lunch.'
         },
         {
           id: 'sn_plant_shake',
@@ -760,7 +785,7 @@
             'Shake 1 scoop of lactose-free plant protein with cold oat milk in a shaker bottle.',
             'Eat half a banana alongside for quick, stomach-friendly workout fuel.'
           ],
-          coachTip: 'Ideal 3:15 PM snack right before your 3:45 PM workout—light on the stomach, no acid.'
+          coachTip: 'Ideal light pre-workout snack 30 minutes before training—easy on digestion and low acid.'
         },
         {
           id: 'sn_cantaloupe_turkey',
@@ -820,8 +845,6 @@
           ],
           coachTip: 'High-fiber, plant-based protein snack with zero dairy and very low acidity.'
         },
-
-        // ---- LUNCH / DINNER SKILLETS (8 — fish-free, shrimp/poultry, leafy greens) ----
         {
           id: 'dn_shrimp_bokchoy',
           title: 'Shrimp & Baby Bok Choy Ginger Stir-Fry',
@@ -842,7 +865,7 @@
           steps: [
             'Mist a large skillet with olive oil spray over medium-high heat and sear peeled shrimp 2–3 minutes until pink.',
             'Add chopped baby bok choy, spinach, grated ginger, and coconut aminos; stir-fry 3–4 minutes until tender-crisp.',
-            'Serve over warm microwave jasmine rice. When cooking 4x, pack 2 portions immediately for next-day lunch.'
+            'Serve over warm microwave jasmine rice. Batch-cook extra portions to pack for next-day lunch.'
           ],
           coachTip: 'Skip lime juice and chili paste; fresh ginger + coconut aminos stays savory and gentle.'
         },
@@ -961,7 +984,7 @@
             'Stir in coconut aminos and simmer 1 minute to glaze.',
             'Serve over warm rice with crisp chopped romaine on the side (pack romaine separately for leftover lunch).'
           ],
-          coachTip: 'Pack the crunchy romaine in a separate baggie for tomorrow so it stays crisp when reheating the turkey.'
+          coachTip: 'Pack the crunchy romaine in a separate baggie for tomorrow so it stays crisp when reheating.'
         },
         {
           id: 'dn_chicken_bokchoy',
@@ -1017,7 +1040,6 @@
       }
 
       const EXERCISES = [
-        // ---- BODYWEIGHT (14) ----
         { id: 'incline_pushups', name: 'Incline Push-Ups', equip: 'bodyweight', muscle: 'Upper', sets: 4, reps: 12, timed: false, rest: 60, cue: 'Hands on sturdy counter or bench, body straight, elbows at 45°.', video: 'https://www.youtube.com/watch?v=yAbg3_pJKvw' },
         { id: 'superman_w', name: 'Superman "W" Pulls', equip: 'bodyweight', muscle: 'Upper', sets: 4, reps: 12, timed: false, rest: 60, cue: 'Lift chest slightly off mat and pull elbows back toward ribs for 2s.', video: 'https://www.youtube.com/watch?v=z6PJMT2y8GQ' },
         { id: 'wall_angels', name: 'Wall Angels', equip: 'bodyweight', muscle: 'Upper', sets: 3, reps: 12, timed: false, rest: 45, cue: 'Press lower back gently to wall, slide arms up and down slowly.', video: 'https://www.youtube.com/watch?v=1UU4VvklQ44' },
@@ -1033,10 +1055,9 @@
         { id: 'bird_dog', name: 'Bird Dog Core Hold', equip: 'bodyweight', muscle: 'Core', sets: 3, reps: 10, timed: false, rest: 45, cue: 'On hands and knees, extend opposite arm and leg without arching back.', video: ytSearch('bird dog exercise') },
         { id: 'step_backs', name: 'Low-Impact Step Jacks', equip: 'bodyweight', muscle: 'Conditioning', sets: 3, reps: 45, timed: true, rest: 45, cue: 'Step one foot out at a time while raising arms overhead at a brisk pace.', video: ytSearch('low impact step jacks') },
 
-        // ---- RESISTANCE BANDS (11) ----
         { id: 'band_rows', name: 'Resistance Band Seated/Door Rows', equip: 'bands', muscle: 'Upper', sets: 4, reps: 15, timed: false, rest: 60, cue: 'Pull elbows back by ribs and squeeze shoulder blades together.', video: ytSearch('resistance band rows') },
         { id: 'band_chest_press', name: 'Resistance Band Chest Press', equip: 'bands', muscle: 'Upper', sets: 4, reps: 12, timed: false, rest: 60, cue: 'Anchor band behind upper back and press straight forward.', video: ytSearch('resistance band chest press') },
-        { id: 'band_pull_aparts', name: 'Band Pull-Aparts', equip: 'bands', muscle: 'Upper', sets: 3, reps: 15, timed: false, rest: 45, cue: 'Arms straight at chest height, pull band apart to open desk shoulders.', video: ytSearch('resistance band pull aparts') },
+        { id: 'band_pull_aparts', name: 'Band Pull-Aparts', equip: 'bands', muscle: 'Upper', sets: 3, reps: 15, timed: false, rest: 45, cue: 'Arms straight at chest height, pull band apart to open shoulders.', video: ytSearch('resistance band pull aparts') },
         { id: 'band_face_pulls', name: 'Band Face Pulls', equip: 'bands', muscle: 'Upper', sets: 3, reps: 15, timed: false, rest: 45, cue: 'Pull band toward forehead with high elbows and external rotation.', video: ytSearch('resistance band face pulls') },
         { id: 'band_bicep_curls', name: 'Banded Bicep Curls', equip: 'bands', muscle: 'Upper', sets: 3, reps: 12, timed: false, rest: 45, cue: 'Stand on center of band, keep elbows tucked, curl smoothly.', video: ytSearch('resistance band bicep curls') },
         { id: 'band_tricep_ext', name: 'Banded Overhead Tricep Extension', equip: 'bands', muscle: 'Upper', sets: 3, reps: 12, timed: false, rest: 45, cue: 'Step on one end, extend arms overhead while keeping elbows steady.', video: ytSearch('resistance band overhead tricep extension') },
@@ -1046,7 +1067,6 @@
         { id: 'band_lateral_walk', name: 'Banded Lateral Monster Walks', equip: 'bands', muscle: 'Lower', sets: 3, reps: 12, timed: false, rest: 45, cue: 'Slight quarter-squat, take controlled side steps keeping band taut.', video: ytSearch('banded lateral walks') },
         { id: 'band_pallof_press', name: 'Banded Pallof Core Press', equip: 'bands', muscle: 'Core', sets: 3, reps: 10, timed: false, rest: 45, cue: 'Stand sideways to anchor, press band straight out and resist twisting.', video: ytSearch('resistance band pallof press') },
 
-        // ---- DUMBBELLS (11) ----
         { id: 'db_floor_press', name: 'Dumbbell Floor Press', equip: 'dumbbells', muscle: 'Upper', sets: 4, reps: 10, timed: false, rest: 60, cue: 'Lie on mat with knees bent; lower elbows lightly to floor and press up.', video: ytSearch('dumbbell floor press') },
         { id: 'db_bent_row', name: 'Dumbbell One-Arm / Bent Row', equip: 'dumbbells', muscle: 'Upper', sets: 4, reps: 12, timed: false, rest: 60, cue: 'Hinge with flat back, pull dumbbell toward hip, control the lowering.', video: ytSearch('dumbbell bent over row') },
         { id: 'db_overhead_press', name: 'Seated/Standing Dumbbell Press', equip: 'dumbbells', muscle: 'Upper', sets: 3, reps: 10, timed: false, rest: 60, cue: 'Brace core so lower back stays neutral; press dumbbells smoothly overhead.', video: ytSearch('dumbbell overhead press') },
@@ -1064,28 +1084,22 @@
         incline_pushups: { bodyweight: 'incline_pushups', bands: 'band_chest_press', dumbbells: 'db_floor_press' },
         band_chest_press: { bodyweight: 'incline_pushups', bands: 'band_chest_press', dumbbells: 'db_floor_press' },
         db_floor_press: { bodyweight: 'incline_pushups', bands: 'band_chest_press', dumbbells: 'db_floor_press' },
-
         superman_w: { bodyweight: 'superman_w', bands: 'band_rows', dumbbells: 'db_bent_row' },
         band_rows: { bodyweight: 'superman_w', bands: 'band_rows', dumbbells: 'db_bent_row' },
         db_bent_row: { bodyweight: 'superman_w', bands: 'band_rows', dumbbells: 'db_bent_row' },
-
         wall_angels: { bodyweight: 'wall_angels', bands: 'band_pull_aparts', dumbbells: 'db_overhead_press' },
         band_pull_aparts: { bodyweight: 'wall_angels', bands: 'band_pull_aparts', dumbbells: 'db_overhead_press' },
         db_overhead_press: { bodyweight: 'wall_angels', bands: 'band_pull_aparts', dumbbells: 'db_overhead_press' },
-
         bw_squats: { bodyweight: 'bw_squats', bands: 'band_squats', dumbbells: 'db_goblet_squat' },
         band_squats: { bodyweight: 'bw_squats', bands: 'band_squats', dumbbells: 'db_goblet_squat' },
         db_goblet_squat: { bodyweight: 'bw_squats', bands: 'band_squats', dumbbells: 'db_goblet_squat' },
-
         reverse_lunges: { bodyweight: 'reverse_lunges', bands: 'band_rdl', dumbbells: 'db_reverse_lunge' },
         band_rdl: { bodyweight: 'reverse_lunges', bands: 'band_rdl', dumbbells: 'db_rdl' },
         db_reverse_lunge: { bodyweight: 'reverse_lunges', bands: 'band_rdl', dumbbells: 'db_reverse_lunge' },
         db_rdl: { bodyweight: 'glute_bridges', bands: 'band_rdl', dumbbells: 'db_rdl' },
-
         glute_bridges: { bodyweight: 'glute_bridges', bands: 'band_glute_bridge', dumbbells: 'db_glute_bridge' },
         band_glute_bridge: { bodyweight: 'glute_bridges', bands: 'band_glute_bridge', dumbbells: 'db_glute_bridge' },
         db_glute_bridge: { bodyweight: 'glute_bridges', bands: 'band_glute_bridge', dumbbells: 'db_glute_bridge' },
-
         high_knee_march: { bodyweight: 'high_knee_march', bands: 'band_lateral_walk', dumbbells: 'db_farmer_march' },
         db_farmer_march: { bodyweight: 'high_knee_march', bands: 'band_lateral_walk', dumbbells: 'db_farmer_march' }
       };
@@ -1190,8 +1204,7 @@
       }
 
       function getWeekDayKey(dateKey) {
-        const idx = parseDateKey(dateKey).getDay(); // 0=Sun..6=Sat
-        return ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'][idx];
+        return ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'][parseDateKey(dateKey).getDay()];
       }
 
       function formatDisplayDate(dateKey) {
@@ -1251,8 +1264,16 @@
       }
 
       // =========================================================================
-      // 4. STATE MANAGEMENT & PERSISTENCE
+      // 4. STATE MANAGEMENT, INDEXED MAPS & STORAGE COMPACTION
       // =========================================================================
+      function createEmptyWeekPlan() {
+        const wp = {};
+        WEEK_DAYS.forEach((d) => {
+          wp[d.key] = { breakfast: null, amSnack: null, lunch: null, pmSnack: null, dinner: null, lunchIsLeftover: false };
+        });
+        return wp;
+      }
+
       function buildBalancedWeekPlan() {
         return {
           mon: { breakfast: 'bf_banana_oats', amSnack: 'sn_turkey_cakes', lunch: 'dn_turkey_spinach', pmSnack: 'sn_plant_shake', dinner: 'dn_shrimp_bokchoy', lunchIsLeftover: true },
@@ -1265,11 +1286,14 @@
         };
       }
 
+      // Neutral, generic starter state — zero personal data hardcoded
       function defaultState() {
         return {
-          goals: { calories: 2150, protein: 175, fat: 45, householdSize: 2 },
+          onboarded: false,
+          goals: { calories: 2000, protein: 150, fat: 50, householdSize: 1 },
+          profile: { walkLabel: 'Daily Walk', walkDuration: 30 },
           days: {},
-          weeklyPlan: buildBalancedWeekPlan(),
+          weeklyPlan: createEmptyWeekPlan(),
           autoLinkLeftovers: true,
           customMeals: [],
           equipment: { bodyweight: true, bands: false, dumbbells: false },
@@ -1278,9 +1302,33 @@
           planOverrides: {},
           customExercises: [],
           workoutHistory: [],
-          weights: [{ date: getLocalDateKey(), lbs: 260 }],
+          weights: [],
           groceryChecked: {},
           customGroceries: []
+        };
+      }
+
+      function normalizeLoadedState(parsed) {
+        const base = defaultState();
+        if (!parsed || typeof parsed !== 'object') return base;
+        return {
+          ...base,
+          ...parsed,
+          // Existing users upgrading from earlier versions skip forced welcome
+          onboarded: parsed.onboarded !== undefined ? !!parsed.onboarded : true,
+          goals: { ...base.goals, ...(parsed.goals || {}) },
+          profile: { ...base.profile, ...(parsed.profile || {}) },
+          equipment: { ...base.equipment, ...(parsed.equipment || {}), bodyweight: true },
+          days: (parsed.days && typeof parsed.days === 'object') ? parsed.days : {},
+          weeklyPlan: (parsed.weeklyPlan && typeof parsed.weeklyPlan === 'object') ? parsed.weeklyPlan : base.weeklyPlan,
+          customMeals: Array.isArray(parsed.customMeals) ? parsed.customMeals : [],
+          customPlans: Array.isArray(parsed.customPlans) ? parsed.customPlans : [],
+          customExercises: Array.isArray(parsed.customExercises) ? parsed.customExercises : [],
+          workoutHistory: Array.isArray(parsed.workoutHistory) ? parsed.workoutHistory : [],
+          weights: Array.isArray(parsed.weights) ? parsed.weights : [],
+          customGroceries: Array.isArray(parsed.customGroceries) ? parsed.customGroceries : [],
+          groceryChecked: (parsed.groceryChecked && typeof parsed.groceryChecked === 'object') ? parsed.groceryChecked : {},
+          planOverrides: (parsed.planOverrides && typeof parsed.planOverrides === 'object') ? parsed.planOverrides : {}
         };
       }
 
@@ -1288,14 +1336,7 @@
         try {
           const raw = localStorage.getItem(STORAGE_KEY);
           if (!raw) return defaultState();
-          const parsed = JSON.parse(raw);
-          const base = defaultState();
-          return {
-            ...base,
-            ...parsed,
-            goals: { ...base.goals, ...(parsed.goals || {}) },
-            equipment: { ...base.equipment, ...(parsed.equipment || {}), bodyweight: true }
-          };
+          return normalizeLoadedState(JSON.parse(raw));
         } catch (e) {
           return defaultState();
         }
@@ -1303,30 +1344,116 @@
 
       let state = loadState();
 
-      function saveState() {
-        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
+      // O(1) lookup maps rebuilt only when custom collections change
+      let mealMap = new Map();
+      let exerciseMap = new Map();
+      let planMap = new Map();
+
+      function rebuildIndexMaps() {
+        mealMap = new Map();
+        PRESET_MEALS.forEach((m) => mealMap.set(m.id, m));
+        state.customMeals.forEach((m) => mealMap.set(m.id, m));
+
+        exerciseMap = new Map();
+        EXERCISES.forEach((e) => exerciseMap.set(e.id, e));
+        state.customExercises.forEach((e) => exerciseMap.set(e.id, e));
+
+        planMap = new Map();
+        WORKOUT_PLANS.forEach((p) => planMap.set(p.id, p));
+        state.customPlans.forEach((p) => planMap.set(p.id, p));
+      }
+      rebuildIndexMaps();
+
+      function isDayEmpty(d) {
+        if (!d) return true;
+        const hasMeals = Array.isArray(d.meals) && d.meals.length > 0;
+        const hasWalk = !!(d.walk && d.walk.completed);
+        const hasHabits = !!(d.habits && (d.habits.dinnerEarly || d.habits.water80 || d.habits.sleep8));
+        const hasWorkouts = d.workouts && Object.values(d.workouts).some((sets) =>
+          Array.isArray(sets) && sets.some((s) => s.done || (s.load && s.load.trim()))
+        );
+        return !hasMeals && !hasWalk && !hasHabits && !hasWorkouts;
       }
 
+      // Keeps localStorage compact and prevents unbounded growth over months of use
+      function pruneStateForStorage() {
+        // 1. Remove untouched/empty days & cap total archived days
+        const dayKeys = Object.keys(state.days).sort();
+        dayKeys.forEach((k) => {
+          if (isDayEmpty(state.days[k])) delete state.days[k];
+        });
+        const remainingKeys = Object.keys(state.days).sort();
+        if (remainingKeys.length > MAX_DAYS_STORED) {
+          remainingKeys.slice(0, remainingKeys.length - MAX_DAYS_STORED).forEach((k) => delete state.days[k]);
+        }
+
+        // 2. Strip unchecked grocery keys (keep only truthy checked entries)
+        Object.keys(state.groceryChecked).forEach((k) => {
+          if (!state.groceryChecked[k]) delete state.groceryChecked[k];
+        });
+
+        // 3. Cap workout history & weight arrays
+        if (state.workoutHistory.length > MAX_HISTORY_ITEMS) {
+          state.workoutHistory = state.workoutHistory.slice(-MAX_HISTORY_ITEMS);
+        }
+        if (state.weights.length > MAX_WEIGHT_ITEMS) {
+          state.weights = [...state.weights]
+            .sort((a, b) => a.date.localeCompare(b.date))
+            .slice(-MAX_WEIGHT_ITEMS);
+        }
+      }
+
+      function saveState() {
+        pruneStateForStorage();
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+        } catch (e) {
+          showToast('Storage nearly full — export a JSON backup.', 'warn');
+        }
+      }
+
+      function getStorageKb() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY) || '';
+          return (new Blob([raw]).size / 1024).toFixed(1);
+        } catch (e) {
+          return '0.0';
+        }
+      }
+
+      function createEmptyDayRecord() {
+        return {
+          meals: [],
+          workouts: {},
+          walk: { completed: false, duration: state.profile.walkDuration || 30, pace: 'Brisk' },
+          habits: { dinnerEarly: false, water80: false, sleep8: false }
+        };
+      }
+
+      // Read-only accessor — does NOT allocate empty records in RAM/storage when browsing dates
+      function peekDayData(dateKey) {
+        return state.days[dateKey] || createEmptyDayRecord();
+      }
+
+      // Write accessor — allocates record only when mutating data
       function getDayData(dateKey) {
         if (!state.days[dateKey]) {
-          state.days[dateKey] = {
-            meals: [],
-            workouts: {},
-            walk: { completed: false, duration: 45, pace: 'Brisk' },
-            habits: { dinnerEarly: false, water80: false, sleep8: false }
-          };
+          state.days[dateKey] = createEmptyDayRecord();
         }
         return state.days[dateKey];
       }
 
       function getLatestWeight() {
-        if (!state.weights || !state.weights.length) return 260;
-        const sorted = [...state.weights].sort((a, b) => a.date.localeCompare(b.date));
-        return sorted[sorted.length - 1].lbs || 260;
+        if (!state.weights || !state.weights.length) return null;
+        let latest = state.weights[0];
+        for (let i = 1; i < state.weights.length; i++) {
+          if (state.weights[i].date >= latest.date) latest = state.weights[i];
+        }
+        return latest.lbs;
       }
 
       // =========================================================================
-      // 5. MEAL, EXERCISE, PLAN & GROCERY HELPERS
+      // 5. UI STATE & DOMAIN HELPERS
       // =========================================================================
       let currentTab = 'meals';
       let selectedDate = getLocalDateKey();
@@ -1340,20 +1467,45 @@
       let exOnlyMyGear = true;
       let exMuscleFilter = 'All';
       let plannerOverviewMode = false;
-      let scheduleExpanded = false;
       let showNotesPreview = false;
       let activeModal = null;
       let modalServings = 1;
-      let modalLogMult = 1;
       let mealFormIngredients = [];
 
-      function getAllMeals() {
-        return [...PRESET_MEALS, ...(state.customMeals || [])];
+      // Welcome setup temporary draft (only held while welcome screen is open)
+      let welcomeDraft = null;
+
+      function initWelcomeDraft() {
+        const latestW = getLatestWeight();
+        welcomeDraft = {
+          presetId: 'steady',
+          calories: state.onboarded ? state.goals.calories : 2150,
+          protein: state.onboarded ? state.goals.protein : 175,
+          fat: state.onboarded ? state.goals.fat : 45,
+          householdSize: state.onboarded ? state.goals.householdSize : 2,
+          bands: !!state.equipment.bands,
+          dumbbells: !!state.equipment.dumbbells,
+          planId: state.activePlanId || 'bw_4day',
+          walkLabel: state.profile.walkLabel || 'Daily Walk',
+          walkDuration: state.profile.walkDuration || 45,
+          startWeight: latestW != null ? String(latestW) : '',
+          prefillMeals: !state.onboarded
+        };
       }
 
-      function getMealById(id) {
-        return getAllMeals().find((m) => m.id === id) || null;
+      function pickRecommendedPlanId(bands, dumbbells) {
+        if (bands && dumbbells) return 'hybrid_4day';
+        if (dumbbells) return 'db_4day';
+        if (bands) return 'band_4day';
+        return 'bw_4day';
       }
+
+      function getAllMeals() { return Array.from(mealMap.values()); }
+      function getMealById(id) { return mealMap.get(id) || null; }
+      function getAllExercises() { return Array.from(exerciseMap.values()); }
+      function getExerciseById(id) { return exerciseMap.get(id) || null; }
+      function getAllPlans() { return Array.from(planMap.values()); }
+      function getActivePlan() { return planMap.get(state.activePlanId) || WORKOUT_PLANS[0]; }
 
       function filterMealsList(search, chip) {
         const q = (search || '').trim().toLowerCase();
@@ -1378,27 +1530,11 @@
         });
       }
 
-      function getAllExercises() {
-        return [...EXERCISES, ...(state.customExercises || [])];
-      }
-
-      function getExerciseById(id) {
-        return getAllExercises().find((e) => e.id === id) || null;
-      }
-
-      function getAllPlans() {
-        return [...WORKOUT_PLANS, ...(state.customPlans || [])];
-      }
-
-      function getActivePlan() {
-        return getAllPlans().find((p) => p.id === state.activePlanId) || WORKOUT_PLANS[0];
-      }
-
       function getPlanDayExerciseIds(planId, dayKey) {
         if (state.planOverrides[planId] && Array.isArray(state.planOverrides[planId][dayKey])) {
           return [...state.planOverrides[planId][dayKey]];
         }
-        const plan = getAllPlans().find((p) => p.id === planId);
+        const plan = planMap.get(planId);
         return plan && plan.schedule && Array.isArray(plan.schedule[dayKey]) ? [...plan.schedule[dayKey]] : [];
       }
 
@@ -1416,6 +1552,15 @@
         return 'Bodyweight Only';
       }
 
+      function peekWorkoutSetLogs(dateKey, exId) {
+        const day = peekDayData(dateKey);
+        const ex = getExerciseById(exId);
+        const count = ex ? ex.sets : 3;
+        const defReps = ex ? ex.reps : 12;
+        const existing = Array.isArray(day.workouts[exId]) ? day.workouts[exId] : [];
+        return Array.from({ length: count }, (_, i) => existing[i] || { reps: defReps, load: '', done: false });
+      }
+
       function getWorkoutSetLogs(dateKey, exId) {
         const day = getDayData(dateKey);
         const ex = getExerciseById(exId);
@@ -1429,7 +1574,7 @@
       }
 
       function aggregateGroceries() {
-        const hh = state.goals.householdSize || 2;
+        const hh = state.goals.householdSize || 1;
         const grouped = {};
         AISLES.forEach((a) => { grouped[a] = []; });
         const map = {};
@@ -1468,7 +1613,7 @@
 
       function buildIosNotesText() {
         const grouped = aggregateGroceries();
-        const hh = state.goals.householdSize || 2;
+        const hh = state.goals.householdSize || 1;
         const lines = [`Weekly Grocery List (For ${hh} · Low-Fat, Low-Acid, Lactose-Free)`, ''];
         AISLES.forEach((a) => {
           if (!grouped[a].length) return;
@@ -1480,28 +1625,35 @@
       }
 
       // =========================================================================
-      // 6. REST & WORK TIMERS (WITH SUBTLE WEB AUDIO CHIME)
+      // 6. TIMESTAMP-ACCURATE TIMERS & SINGLETON AUDIO CONTEXT (NO RAM LEAK)
       // =========================================================================
+      let sharedAudioCtx = null;
+
       function playChime() {
         try {
           const Ctx = window.AudioContext || window.webkitAudioContext;
           if (!Ctx) return;
-          const ctx = new Ctx();
-          const osc = ctx.createOscillator();
-          const gain = ctx.createGain();
+          if (!sharedAudioCtx || sharedAudioCtx.state === 'closed') {
+            sharedAudioCtx = new Ctx();
+          }
+          if (sharedAudioCtx.state === 'suspended') {
+            sharedAudioCtx.resume();
+          }
+          const osc = sharedAudioCtx.createOscillator();
+          const gain = sharedAudioCtx.createGain();
           osc.type = 'sine';
-          osc.frequency.setValueAtTime(660, ctx.currentTime);
-          gain.gain.setValueAtTime(0.12, ctx.currentTime);
-          gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
+          osc.frequency.setValueAtTime(660, sharedAudioCtx.currentTime);
+          gain.gain.setValueAtTime(0.12, sharedAudioCtx.currentTime);
+          gain.gain.exponentialRampToValueAtTime(0.001, sharedAudioCtx.currentTime + 0.35);
           osc.connect(gain);
-          gain.connect(ctx.destination);
+          gain.connect(sharedAudioCtx.destination);
           osc.start();
-          osc.stop(ctx.currentTime + 0.35);
+          osc.stop(sharedAudioCtx.currentTime + 0.35);
         } catch (e) {}
       }
 
-      const restTimer = { active: false, remaining: 0, paused: false, exercise: '', interval: null };
-      const workTimer = { active: false, exId: null, remaining: 0, interval: null };
+      const restTimer = { active: false, remaining: 0, endTime: 0, paused: false, exercise: '', interval: null };
+      const workTimer = { active: false, exId: null, remaining: 0, endTime: 0, interval: null };
 
       function renderRestBar() {
         const bar = document.getElementById('rest-timer-bar');
@@ -1520,19 +1672,22 @@
         restTimer.active = false;
         restTimer.paused = false;
         restTimer.remaining = 0;
+        restTimer.endTime = 0;
         renderRestBar();
       }
 
       function startRestTimer(seconds, exName) {
         clearInterval(restTimer.interval);
+        const sec = seconds || 60;
         restTimer.active = true;
         restTimer.paused = false;
-        restTimer.remaining = seconds || 60;
+        restTimer.remaining = sec;
+        restTimer.endTime = Date.now() + sec * 1000;
         restTimer.exercise = exName || 'Next Set';
         renderRestBar();
         restTimer.interval = setInterval(() => {
           if (restTimer.paused) return;
-          restTimer.remaining -= 1;
+          restTimer.remaining = Math.max(0, Math.ceil((restTimer.endTime - Date.now()) / 1000));
           if (restTimer.remaining <= 0) {
             playChime();
             stopRestTimer();
@@ -1540,7 +1695,7 @@
           } else {
             renderRestBar();
           }
-        }, 1000);
+        }, 500);
       }
 
       function toggleWorkTimer(exId, sec) {
@@ -1552,12 +1707,14 @@
           return;
         }
         clearInterval(workTimer.interval);
+        const dur = sec || 45;
         workTimer.active = true;
         workTimer.exId = exId;
-        workTimer.remaining = sec || 45;
+        workTimer.remaining = dur;
+        workTimer.endTime = Date.now() + dur * 1000;
         render();
         workTimer.interval = setInterval(() => {
-          workTimer.remaining -= 1;
+          workTimer.remaining = Math.max(0, Math.ceil((workTimer.endTime - Date.now()) / 1000));
           const btn = document.getElementById(`work-btn-${workTimer.exId}`);
           if (workTimer.remaining <= 0) {
             clearInterval(workTimer.interval);
@@ -1569,14 +1726,165 @@
           } else if (btn) {
             btn.textContent = `Stop (${workTimer.remaining}s)`;
           }
-        }, 1000);
+        }, 500);
       }
 
       // =========================================================================
-      // 7. TAB 1: MEALS VIEW
+      // 7. WELCOME SETUP SCREEN (CHOOSE YOUR STARTING DEFAULTS LOCALLY)
       // =========================================================================
+      function renderWelcomeScreen() {
+        const root = document.getElementById('welcome-root');
+        if (!root) return;
+        if (!welcomeDraft) {
+          root.classList.add('hidden');
+          root.innerHTML = '';
+          return;
+        }
+        const d = welcomeDraft;
+        root.classList.remove('hidden');
+        root.innerHTML = `
+          <div class="welcome-inner">
+            <div class="welcome-hero">
+              <div class="row" style="margin-bottom:8px;">
+                <div class="brand-mark">DF</div>
+                <div>
+                  <h2 style="margin:0;font-size:19px;font-weight:900;letter-spacing:-0.02em;">Welcome to Daily Fit</h2>
+                  <p style="margin:2px 0 0;font-size:12px;opacity:0.9;">Personalize your defaults — everything saves privately on this device only.</p>
+                </div>
+              </div>
+            </div>
+
+            <!-- 1. Nutrition Goals -->
+            <section class="card stack-sm">
+              <div>
+                <h3 class="section-title">1. Daily Nutrition Target</h3>
+                <p class="section-sub">Pick a starting preset or customize your numbers</p>
+              </div>
+              <div class="grid-3">
+                ${GOAL_PRESETS.map((p) => `
+                  <button type="button" class="choice-card ${d.presetId === p.id ? 'active' : ''}" onclick="window.app.welcomePickPreset('${p.id}')">
+                    <span>${p.label}</span>
+                    <span style="font-size:10.5px;opacity:0.85;">${p.calories} kcal</span>
+                  </button>
+                `).join('')}
+              </div>
+              <div class="grid-3">
+                <div><label class="label">Calories</label><input type="number" min="1200" max="4500" class="input" value="${d.calories}" oninput="window.app.welcomeField('calories', Number(this.value))" /></div>
+                <div><label class="label">Protein (g)</label><input type="number" min="50" max="350" class="input" value="${d.protein}" oninput="window.app.welcomeField('protein', Number(this.value))" /></div>
+                <div><label class="label">Fat Cap (g)</label><input type="number" min="20" max="150" class="input" value="${d.fat}" oninput="window.app.welcomeField('fat', Number(this.value))" /></div>
+              </div>
+              <div>
+                <label class="label">Cooking Household Size (scales groceries)</label>
+                <div class="grid-4">
+                  ${[1, 2, 3, 4].map((n) => `
+                    <button type="button" class="choice-card ${d.householdSize === n ? 'active' : ''}" onclick="window.app.welcomeField('householdSize', ${n}, true)">
+                      ${n} ${n === 1 ? 'Person' : 'People'}
+                    </button>
+                  `).join('')}
+                </div>
+              </div>
+            </section>
+
+            <!-- 2. Equipment & Workout Plan -->
+            <section class="card stack-sm">
+              <div>
+                <h3 class="section-title">2. Available Equipment &amp; Workout Split</h3>
+                <p class="section-sub">Toggle what you have now—you can update anytime</p>
+              </div>
+              <div class="equip-bar">
+                <div class="equip-toggle on">✓ Bodyweight</div>
+                <button type="button" class="equip-toggle ${d.bands ? 'on' : ''}" onclick="window.app.welcomeToggleEquip('bands')">
+                  ${d.bands ? '✓' : '+'} Bands
+                </button>
+                <button type="button" class="equip-toggle ${d.dumbbells ? 'on' : ''}" onclick="window.app.welcomeToggleEquip('dumbbells')">
+                  ${d.dumbbells ? '✓' : '+'} Dumbbells
+                </button>
+              </div>
+              <div>
+                <label class="label">Starting Workout Plan</label>
+                <select class="select" onchange="window.app.welcomeField('planId', this.value)">
+                  ${getAllPlans().map((p) => `<option value="${p.id}" ${d.planId === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}
+                </select>
+              </div>
+            </section>
+
+            <!-- 3. Walk, Optional Weight & Theme -->
+            <section class="card stack-sm">
+              <h3 class="section-title">3. Daily Walk, Weight &amp; Planner</h3>
+              <div class="grid-2">
+                <div>
+                  <label class="label">Walk Label</label>
+                  <select class="select" onchange="window.app.welcomeField('walkLabel', this.value)">
+                    ${WALK_PRESETS.map((w) => `<option value="${w}" ${d.walkLabel === w ? 'selected' : ''}>${w}</option>`).join('')}
+                  </select>
+                </div>
+                <div>
+                  <label class="label">Walk Goal (min)</label>
+                  <input type="number" min="10" max="120" class="input" value="${d.walkDuration}" oninput="window.app.welcomeField('walkDuration', Number(this.value))" />
+                </div>
+              </div>
+              <div class="grid-2">
+                <div>
+                  <label class="label">Starting Weight (lbs, optional)</label>
+                  <input type="number" step="0.1" min="60" max="600" class="input" placeholder="Leave blank if desired" value="${esc(d.startWeight)}" oninput="window.app.welcomeField('startWeight', this.value)" />
+                </div>
+                <div>
+                  <label class="label">Appearance</label>
+                  <div class="grid-2" style="gap:6px;">
+                    <button type="button" class="choice-card ${currentTheme === 'light' ? 'active' : ''}" onclick="window.app.welcomeSetTheme('light')">☀️ Light</button>
+                    <button type="button" class="choice-card ${currentTheme === 'dark' ? 'active' : ''}" onclick="window.app.welcomeSetTheme('dark')">🌙 Dark</button>
+                  </div>
+                </div>
+              </div>
+              <label class="row" style="font-size:12.5px;font-weight:600;cursor:pointer;margin-top:4px;">
+                <input type="checkbox" style="width:18px;height:18px;accent-color:var(--primary);" ${d.prefillMeals ? 'checked' : ''} onchange="window.app.welcomeField('prefillMeals', this.checked)" />
+                <span>Pre-fill a balanced 7-day low-acid, lactose-free meal plan</span>
+              </label>
+            </section>
+
+            <div class="stack-sm">
+              <button type="button" class="btn btn-primary btn-block" onclick="window.app.completeWelcome(false)">Save &amp; Start Tracking</button>
+              <button type="button" class="btn btn-secondary btn-block" onclick="window.app.completeWelcome(true)">${state.onboarded ? 'Cancel' : 'Skip &amp; Use Neutral Defaults'}</button>
+            </div>
+          </div>
+        `;
+      }
+
+      // =========================================================================
+      // 8. TAB 1: MEALS VIEW (WITH TARGETED SEARCH RENDERING — NO FOCUS LOSS)
+      // =========================================================================
+      function renderMealLibraryItemsHtml() {
+        const filtered = filterMealsList(mealSearch, mealChip);
+        const webSearchUrl = `https://www.google.com/search?q=${encodeURIComponent((mealSearch.trim() || 'quick') + ' low fat low acid lactose free recipe')}`;
+        return `
+          <div class="stack-sm">
+            ${filtered.length === 0 ? `<div class="card" style="text-align:center;font-size:13px;color:var(--text-muted);">No matching meals found.</div>` : filtered.map((m) => `
+              <div class="card card-tight stack-sm">
+                <div class="row-between" style="align-items:flex-start;">
+                  <div style="min-width:0;">
+                    <div style="font-size:14px;font-weight:700;">${esc(m.title)} ${m.isCustom ? `<span class="badge badge-amber">Custom</span>` : ''}</div>
+                    <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">
+                      <strong style="color:var(--text);">${m.kcal} kcal</strong> · <span style="color:var(--primary);font-weight:700;">${m.p}g P</span> · ${m.f}g F · ⏱ ${m.prepMin}m
+                    </div>
+                  </div>
+                  <span class="badge badge-slate">${m.category}</span>
+                </div>
+                <div class="row">
+                  <button class="btn btn-xs btn-secondary" style="flex:1;" onclick="window.app.openRecipeModal('${m.id}')">Recipe &amp; Steps</button>
+                  ${m.isCustom ? `<button class="btn btn-xs btn-secondary" onclick="window.app.openCustomMealModal('${m.id}')">Edit</button>` : ''}
+                  <button class="btn btn-xs btn-primary" onclick="window.app.logMeal('${m.id}', '${m.category === 'Lunch/Dinner' ? 'Dinner' : m.category}', 1)">+ Log 1x</button>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+          <a href="${webSearchUrl}" target="_blank" rel="noopener noreferrer" class="btn btn-soft btn-block" style="margin-top:8px;">
+            🔎 Search Web for More Ideas
+          </a>
+        `;
+      }
+
       function renderMealsTab() {
-        const day = getDayData(selectedDate);
+        const day = peekDayData(selectedDate);
         const g = state.goals;
         const totals = day.meals.reduce(
           (acc, m) => ({
@@ -1640,25 +1948,22 @@
                 </div>
                 <div class="row" style="gap:4px;">
                   <button class="btn btn-xs btn-secondary" onclick="window.app.scaleLoggedMeal('${m.id}', 0.5)">.5x</button>
+                  <button class="btn btn-xs btn-secondary" onclick="window.app.scaleLoggedMeal('${m.id}', 1)">1x</button>
                   <button class="btn btn-xs btn-secondary" onclick="window.app.scaleLoggedMeal('${m.id}', 1.5)">1.5x</button>
-                  <button class="icon-btn" style="width:32px;height:32px;color:var(--danger);" onclick="window.app.deleteMeal('${m.id}')">×</button>
+                  <button class="icon-btn" style="width:30px;height:30px;color:var(--danger);" onclick="window.app.deleteMeal('${m.id}')">×</button>
                 </div>
               </div>
             `).join('');
 
         const chips = ['All', 'Breakfast', 'Snack', 'Lunch/Dinner', 'Custom', 'Shrimp', 'Chicken', 'Turkey', 'Leafy Greens', '≤15 min'];
-        const filtered = filterMealsList(mealSearch, mealChip);
-        const webSearchUrl = `https://www.google.com/search?q=${encodeURIComponent((mealSearch.trim() || 'quick') + ' low fat low acid lactose free recipe')}`;
 
         return `
-          <!-- Date Switcher -->
           <div class="card card-tight row-between">
             <button class="btn btn-sm btn-secondary" onclick="window.app.changeDate(-1)">← Prev</button>
             <button class="btn btn-sm" style="font-weight:800;font-size:13.5px;" onclick="window.app.goToday()">${formatDisplayDate(selectedDate)}</button>
             <button class="btn btn-sm btn-secondary" onclick="window.app.changeDate(1)">Next →</button>
           </div>
 
-          <!-- Macro Dashboard -->
           <section class="card stack-md">
             <div class="row-between">
               <div>
@@ -1687,7 +1992,6 @@
             </div>
           </section>
 
-          <!-- Today's Planned Meals -->
           <section class="card stack-sm">
             <div class="row-between">
               <div>
@@ -1696,62 +2000,36 @@
               </div>
               <button class="btn btn-xs btn-secondary" onclick="window.app.switchTab('planner')">Edit Plan</button>
             </div>
-            ${plannedHtml || `<div style="font-size:12px;color:var(--text-muted);">No meals planned for this day.</div>`}
+            ${plannedHtml || `<div style="font-size:12px;color:var(--text-muted);">No meals planned for this day. Tap Edit Plan to schedule meals.</div>`}
           </section>
 
           <button class="btn btn-primary btn-block" onclick="window.app.copyYesterdayDinner()">
             Copy Yesterday's Dinner → Today's Lunch
           </button>
 
-          <!-- Logged Meals -->
           <section class="card stack-sm">
             <h3 class="section-title">Logged Today (${day.meals.length})</h3>
             ${loggedHtml}
           </section>
 
-          <!-- Searchable Meal Library + Custom Meal Creator -->
           <section class="stack-sm">
             <div class="row-between">
               <div>
-                <h3 class="section-title">Meal Library (${getAllMeals().length})</h3>
+                <h3 class="section-title">Meal Library (${mealMap.size})</h3>
                 <p class="section-sub">Search by meal, ingredient, or tag</p>
               </div>
               <button class="btn btn-sm btn-primary" onclick="window.app.openCustomMealModal()">+ Add New Meal</button>
             </div>
 
-            <input type="text" class="input" placeholder="Search shrimp, kale, oats, turkey, chicken..." value="${esc(mealSearch)}" oninput="window.app.setMealSearch(this.value)" />
+            <input id="meal-search-input" type="search" class="input" placeholder="Search shrimp, kale, oats, turkey, chicken..." value="${esc(mealSearch)}" oninput="window.app.setMealSearch(this.value)" />
 
-            <div class="scroll-x">
+            <div class="scroll-x" id="meal-chip-bar">
               ${chips.map((c) => `<button class="chip ${mealChip === c ? 'active' : ''}" onclick="window.app.setMealChip('${c}')">${c}</button>`).join('')}
             </div>
 
-            <div class="stack-sm">
-              ${filtered.length === 0 ? `<div class="card" style="text-align:center;font-size:13px;color:var(--text-muted);">No matching meals found.</div>` : filtered.map((m) => `
-                <div class="card card-tight stack-sm">
-                  <div class="row-between" style="align-items:flex-start;">
-                    <div style="min-width:0;">
-                      <div style="font-size:14px;font-weight:700;">${esc(m.title)} ${m.isCustom ? `<span class="badge badge-amber">Custom</span>` : ''}</div>
-                      <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">
-                        <strong style="color:var(--text);">${m.kcal} kcal</strong> · <span style="color:var(--primary);font-weight:700;">${m.p}g P</span> · ${m.f}g F · ⏱ ${m.prepMin}m
-                      </div>
-                    </div>
-                    <span class="badge badge-slate">${m.category}</span>
-                  </div>
-                  <div class="row">
-                    <button class="btn btn-xs btn-secondary" style="flex:1;" onclick="window.app.openRecipeModal('${m.id}')">Recipe &amp; Steps</button>
-                    ${m.isCustom ? `<button class="btn btn-xs btn-secondary" onclick="window.app.openCustomMealModal('${m.id}')">Edit</button>` : ''}
-                    <button class="btn btn-xs btn-primary" onclick="window.app.logMeal('${m.id}', '${m.category === 'Lunch/Dinner' ? 'Dinner' : m.category}', 1)">+ Log 1x</button>
-                  </div>
-                </div>
-              `).join('')}
-            </div>
-
-            <a href="${webSearchUrl}" target="_blank" rel="noopener noreferrer" class="btn btn-soft btn-block">
-              🔎 Search Web for More Ideas
-            </a>
+            <div id="meal-library-results">${renderMealLibraryItemsHtml()}</div>
           </section>
 
-          <!-- Quick Custom Food Inline Logger -->
           <section class="card stack-sm">
             <h3 class="section-title">Quick Custom Food</h3>
             <form onsubmit="window.app.handleQuickFood(event)" class="stack-sm">
@@ -1761,7 +2039,7 @@
                   <option value="Breakfast">Breakfast</option>
                   <option value="Mid-Morning Snack">Mid-Morning Snack</option>
                   <option value="Lunch">Lunch</option>
-                  <option value="Pre-Workout Snack">Pre-Workout Snack</option>
+                  <option value="Afternoon Snack">Afternoon Snack</option>
                   <option value="Dinner" selected>Dinner</option>
                 </select>
               </div>
@@ -1777,7 +2055,7 @@
       }
 
       // =========================================================================
-      // 8. TAB 2: PLANNER VIEW
+      // 9. TAB 2: PLANNER VIEW
       // =========================================================================
       function getPlannedDayTotals(dayKey) {
         const p = state.weeklyPlan[dayKey] || {};
@@ -1811,7 +2089,7 @@
             <div class="row-between">
               <div>
                 <h2 class="section-title">7-Day Meal Planner</h2>
-                <p class="section-sub">Cook-once dinners auto-link to next-day lunch</p>
+                <p class="section-sub">Plan ahead to auto-generate your grocery list</p>
               </div>
               <div class="segmented">
                 <button class="${!plannerOverviewMode ? 'active' : ''}" onclick="window.app.togglePlannerOverview(false)">Day</button>
@@ -1820,7 +2098,7 @@
             </div>
             <label class="row" style="font-size:12px;font-weight:600;cursor:pointer;">
               <input type="checkbox" style="width:18px;height:18px;accent-color:var(--primary);" ${state.autoLinkLeftovers ? 'checked' : ''} onchange="window.app.toggleAutoLink()" />
-              <span>Auto-link Dinner → Next Day's Lunch (avoids double-counting groceries)</span>
+              <span>Auto-link Dinner → Next Day's Lunch (cook-once batching)</span>
             </label>
             <div class="grid-2">
               <button class="btn btn-sm btn-primary" onclick="window.app.autoFillBalancedWeek()">Auto-Fill Balanced Week</button>
@@ -1885,15 +2163,15 @@
       }
 
       // =========================================================================
-      // 9. TAB 3: WORKOUT VIEW (EQUIPMENT SWITCHER + PLANS + EXERCISE LIBRARY)
+      // 10. TAB 3: WORKOUT VIEW
       // =========================================================================
       function renderWorkoutTab() {
         const plan = getActivePlan();
         const exIds = getPlanDayExerciseIds(plan.id, selectedWorkoutDay);
         const todayKey = getWeekDayKey(selectedDate);
+        const walkName = state.profile.walkLabel || 'Daily Walk';
 
         return `
-          <!-- Equipment Availability Switchbar -->
           <section class="card card-tight stack-sm">
             <div class="row-between">
               <span style="font-size:12px;font-weight:800;text-transform:uppercase;color:var(--text-muted);">My Equipment</span>
@@ -1913,7 +2191,6 @@
             </button>
           </section>
 
-          <!-- Active Workout Plan Selector -->
           <section class="card card-tight stack-sm">
             <div class="row-between">
               <div style="min-width:0;">
@@ -1927,7 +2204,6 @@
             </div>
           </section>
 
-          <!-- Day-of-Week Selector -->
           <div class="scroll-x">
             ${WEEK_DAYS.map((d) => {
               const cnt = getPlanDayExerciseIds(plan.id, d.key).length;
@@ -1940,11 +2216,10 @@
             }).join('')}
           </div>
 
-          <!-- Exercises for Selected Day -->
           ${exIds.length === 0 ? `
             <section class="card" style="text-align:center;padding:24px 16px;">
-              <div style="font-size:34px;margin-bottom:6px;">🐕</div>
-              <h3 class="section-title">Active Recovery &amp; Dog Walk</h3>
+              <div style="font-size:32px;margin-bottom:6px;">🚶</div>
+              <h3 class="section-title">Active Recovery &amp; ${esc(walkName)}</h3>
               <p class="section-sub" style="margin:4px 0 14px;">No strength exercises scheduled on ${WEEK_DAYS.find(d => d.key === selectedWorkoutDay).label}.</p>
               <div class="row" style="justify-content:center;">
                 <button class="btn btn-sm btn-primary" onclick="window.app.openExerciseBrowser()">+ Add Exercise</button>
@@ -1956,7 +2231,7 @@
               ${exIds.map((exId) => {
                 const ex = getExerciseById(exId);
                 if (!ex) return '';
-                const sets = getWorkoutSetLogs(selectedDate, ex.id);
+                const sets = peekWorkoutSetLogs(selectedDate, ex.id);
                 const showLoad = ex.equip === 'bands' || ex.equip === 'dumbbells';
                 const isTimer = workTimer.active && workTimer.exId === ex.id;
                 return `
@@ -1990,7 +2265,7 @@
                             <button class="stepper-btn" onclick="window.app.adjustSetReps('${ex.id}', ${idx}, ${ex.timed ? 5 : 1})">+</button>
                           </div>
                           ${showLoad ? `<input type="text" class="input" style="min-height:34px;width:78px;padding:4px 7px;font-size:11.5px;" placeholder="${ex.equip === 'bands' ? 'Band' : 'lbs'}" value="${esc(s.load)}" onchange="window.app.updateSetLoad('${ex.id}', ${idx}, this.value)" />` : `<span></span>`}
-                          <button class="check-btn ${s.done ? 'done' : ''}" onclick="window.app.toggleSetDone('${ex.id}', ${idx}, ${ex.rest}, '${esc(ex.name)}')">✓</button>
+                          <button class="check-btn ${s.done ? 'done' : ''}" onclick="window.app.toggleSetDone('${ex.id}', ${idx})">✓</button>
                         </div>
                       `).join('')}
                     </div>
@@ -2005,7 +2280,6 @@
             </div>
           `}
 
-          <!-- Recent Workout History -->
           <section class="card stack-sm">
             <h3 class="section-title">Workout History (${state.workoutHistory.length})</h3>
             ${state.workoutHistory.length === 0 ? `<div style="font-size:12px;color:var(--text-muted);">Completed sessions appear here for progressive overload.</div>` : state.workoutHistory.slice(-5).reverse().map((h) => `
@@ -2019,11 +2293,11 @@
       }
 
       // =========================================================================
-      // 10. TAB 4: WALK & WEIGHT VIEW
+      // 11. TAB 4: WALK & WEIGHT VIEW (ZERO HARDCODED PERSONAL DEFAULTS)
       // =========================================================================
       function buildWeightSvg(weights) {
         if (!weights || weights.length < 2) {
-          return `<div style="height:110px;display:flex;align-items:center;justify-content:center;font-size:12px;color:var(--text-muted);background:var(--surface-alt);border-radius:12px;">Log 2+ weigh-ins to view your trend chart.</div>`;
+          return `<div style="height:100px;display:flex;align-items:center;justify-content:center;font-size:12px;color:var(--text-muted);background:var(--surface-alt);border-radius:12px;">Log 2+ weigh-ins to view your trend chart.</div>`;
         }
         const s = [...weights].sort((a, b) => a.date.localeCompare(b.date));
         const vals = s.map((w) => w.lbs);
@@ -2046,14 +2320,18 @@
       }
 
       function renderWalkTab() {
-        const day = getDayData(selectedDate);
-        const wt = getLatestWeight();
+        const day = peekDayData(selectedDate);
+        const latestW = getLatestWeight();
+        const calcWt = latestW || 180;
         const mult = day.walk.pace === 'Easy' ? 0.021 : day.walk.pace === 'Fast' ? 0.032 : 0.027;
-        const estKcal = Math.round(wt * mult * (day.walk.duration || 45));
+        const estKcal = Math.round(calcWt * mult * (day.walk.duration || 30));
+        const walkName = state.profile.walkLabel || 'Daily Walk';
 
         const s = [...state.weights].sort((a, b) => a.date.localeCompare(b.date));
-        const startW = s.length ? s[0].lbs : 260, currW = s.length ? s[s.length - 1].lbs : 260;
-        const diff = currW - startW;
+        const hasWeights = s.length > 0;
+        const startW = hasWeights ? s[0].lbs : null;
+        const currW = hasWeights ? s[s.length - 1].lbs : null;
+        const diff = hasWeights ? currW - startW : null;
         let pace = '—';
         if (s.length >= 2) {
           const days = Math.max(1, (parseDateKey(s[s.length - 1].date) - parseDateKey(s[0].date)) / 86400000);
@@ -2065,10 +2343,10 @@
           <section class="card stack-sm">
             <div class="row-between">
               <div class="row">
-                <span style="font-size:24px;">🐕</span>
+                <span style="font-size:24px;">🚶</span>
                 <div>
-                  <h3 class="section-title">Evening Dog Walk</h3>
-                  <p class="section-sub">Est. burn: <strong style="color:var(--primary);">~${estKcal} kcal</strong> (${day.walk.duration}m · ${day.walk.pace})</p>
+                  <h3 class="section-title">${esc(walkName)}</h3>
+                  <p class="section-sub">Est. burn: <strong style="color:var(--primary);">~${estKcal} kcal</strong> (${day.walk.duration}m · ${day.walk.pace})${latestW ? '' : ' · log weight to calibrate'}</p>
                 </div>
               </div>
               <button class="btn btn-sm ${day.walk.completed ? 'btn-primary' : 'btn-secondary'}" onclick="window.app.toggleWalkDone()">
@@ -2076,7 +2354,7 @@
               </button>
             </div>
             <div class="grid-2">
-              <div><label class="label">Duration (min)</label><input type="number" class="input" min="15" max="90" value="${day.walk.duration}" onchange="window.app.setWalk('duration', Number(this.value))" /></div>
+              <div><label class="label">Duration (min)</label><input type="number" class="input" min="5" max="180" value="${day.walk.duration}" onchange="window.app.setWalk('duration', Number(this.value))" /></div>
               <div><label class="label">Pace</label><select class="select" onchange="window.app.setWalk('pace', this.value)">${['Easy', 'Brisk', 'Fast'].map(p => `<option value="${p}" ${day.walk.pace === p ? 'selected' : ''}>${p}</option>`).join('')}</select></div>
             </div>
           </section>
@@ -2084,9 +2362,9 @@
           <section class="card stack-sm">
             <h3 class="section-title">Low-Acid &amp; Recovery Habits</h3>
             ${[
-              { k: 'dinnerEarly', t: 'Dinner finished 3+ hrs before bed (by 7:00 PM)' },
-              { k: 'water80', t: '80+ oz water throughout the day' },
-              { k: 'sleep8', t: '7.5–8 hrs sleep (10:00 PM lights out)' }
+              { k: 'dinnerEarly', t: 'Dinner finished 3+ hours before bed' },
+              { k: 'water80', t: 'Hydration target met (80+ oz water)' },
+              { k: 'sleep8', t: '7.5–8 hours of quality sleep' }
             ].map(h => `
               <label class="grocery-row">
                 <input type="checkbox" ${day.habits[h.k] ? 'checked' : ''} onchange="window.app.toggleHabit('${h.k}')" />
@@ -2096,55 +2374,54 @@
           </section>
 
           <section class="card stack-sm">
-            <div class="row-between"><h3 class="section-title">Weight Tracker</h3><span class="badge badge-teal">Goal: -1.5 to -2 lb/wk</span></div>
+            <div class="row-between"><h3 class="section-title">Weight Tracker</h3><span class="badge badge-teal">Private on Device</span></div>
             <form onsubmit="window.app.logWeight(event)" class="row">
-              <input id="wt-val" type="number" step="0.1" min="100" max="500" required class="input" placeholder="Morning weight (lbs)" />
+              <input id="wt-val" type="number" step="0.1" min="60" max="600" required class="input" placeholder="Morning weight (lbs)" />
               <button type="submit" class="btn btn-primary" style="flex-shrink:0;">Log</button>
             </form>
             <div class="grid-4" style="text-align:center;">
-              <div style="background:var(--surface-alt);padding:7px;border-radius:10px;"><div style="font-size:10px;color:var(--text-muted);">START</div><strong style="font-size:13px;">${startW.toFixed(1)}</strong></div>
-              <div style="background:var(--surface-alt);padding:7px;border-radius:10px;"><div style="font-size:10px;color:var(--text-muted);">CURRENT</div><strong style="font-size:13px;">${currW.toFixed(1)}</strong></div>
-              <div style="background:var(--surface-alt);padding:7px;border-radius:10px;"><div style="font-size:10px;color:var(--text-muted);">CHANGE</div><strong style="font-size:13px;color:var(--primary);">${diff > 0 ? '+' : ''}${diff.toFixed(1)}</strong></div>
+              <div style="background:var(--surface-alt);padding:7px;border-radius:10px;"><div style="font-size:10px;color:var(--text-muted);">START</div><strong style="font-size:13px;">${startW != null ? startW.toFixed(1) : '—'}</strong></div>
+              <div style="background:var(--surface-alt);padding:7px;border-radius:10px;"><div style="font-size:10px;color:var(--text-muted);">CURRENT</div><strong style="font-size:13px;">${currW != null ? currW.toFixed(1) : '—'}</strong></div>
+              <div style="background:var(--surface-alt);padding:7px;border-radius:10px;"><div style="font-size:10px;color:var(--text-muted);">CHANGE</div><strong style="font-size:13px;color:var(--primary);">${diff != null ? (diff > 0 ? '+' : '') + diff.toFixed(1) : '—'}</strong></div>
               <div style="background:var(--surface-alt);padding:7px;border-radius:10px;"><div style="font-size:10px;color:var(--text-muted);">PACE</div><strong style="font-size:13px;">${pace}</strong></div>
             </div>
             ${buildWeightSvg(state.weights)}
-          </section>
-
-          <section class="card card-tight">
-            <button class="row-between" style="width:100%;" onclick="window.app.toggleSchedule()">
-              <span class="section-title">Daily Schedule (6:00 AM – 10:00 PM)</span>
-              <span style="font-size:12px;font-weight:700;color:var(--primary);">${scheduleExpanded ? 'Hide' : 'Show'}</span>
-            </button>
-            ${scheduleExpanded ? `
-              <div class="stack-sm" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border);font-size:12px;">
-                <div class="row-between"><strong>6:00 AM</strong><span>Wake up &amp; hydrate</span></div>
-                <div class="row-between"><strong>6:45 AM</strong><span>High-protein breakfast</span></div>
-                <div class="row-between"><strong>7:30 AM – 3:30 PM</strong><span>Workday (10:30 snack · 12:00 lunch · 3:15 shake)</span></div>
-                <div class="row-between"><strong>3:45 PM</strong><span>Workout (Mon/Tue/Thu/Fri)</span></div>
-                <div class="row-between"><strong>5:45 PM</strong><span>Cook-once dinner (pack 2 for lunch)</span></div>
-                <div class="row-between"><strong>6:45 PM</strong><span>45-min brisk evening dog walk</span></div>
-                <div class="row-between"><strong>10:00 PM</strong><span>Lights out (8h sleep)</span></div>
+            ${s.length > 0 ? `
+              <div class="stack-sm" style="gap:4px;">
+                ${s.slice(-4).reverse().map(w => `
+                  <div class="row-between" style="font-size:12px;padding:5px 8px;background:var(--surface-alt);border-radius:8px;">
+                    <span>${w.date} · <strong>${w.lbs.toFixed(1)} lbs</strong></span>
+                    <button class="btn btn-xs" style="color:var(--danger);min-height:24px;" onclick="window.app.deleteWeight('${w.date}')">Remove</button>
+                  </div>
+                `).join('')}
               </div>
             ` : ''}
           </section>
 
           <section class="card stack-sm">
-            <h3 class="section-title">Data Backup &amp; iOS Icon</h3>
+            <div class="row-between">
+              <h3 class="section-title">Data, Storage &amp; Setup</h3>
+              <span class="badge badge-slate">${getStorageKb()} KB used</span>
+            </div>
             <div class="grid-2">
               <button class="btn btn-sm btn-secondary" onclick="window.app.exportJson()">Export JSON Backup</button>
               <label class="btn btn-sm btn-secondary" style="cursor:pointer;">Import JSON Backup<input type="file" accept="application/json" onchange="window.app.importJson(event)" class="hidden" /></label>
             </div>
-            <button class="btn btn-sm btn-soft btn-block" onclick="window.app.downloadAppIcon()">⬇ Download 180×180 App Icon PNG</button>
+            <div class="grid-2">
+              <button class="btn btn-sm btn-soft" onclick="window.app.openWelcomeAgain()">⚙ Setup Wizard</button>
+              <button class="btn btn-sm btn-secondary" onclick="window.app.downloadAppIcon()">⬇ App Icon PNG</button>
+            </div>
+            <button class="btn btn-xs" style="color:var(--danger);margin-top:2px;" onclick="window.app.openResetModal()">Reset All Local Data</button>
           </section>
         `;
       }
 
       // =========================================================================
-      // 11. TAB 5: GROCERIES VIEW
+      // 12. TAB 5: GROCERIES VIEW
       // =========================================================================
       function renderGroceriesTab() {
         const grouped = aggregateGroceries();
-        const hh = state.goals.householdSize || 2;
+        const hh = state.goals.householdSize || 1;
         let total = 0, checked = 0;
         AISLES.forEach(a => grouped[a].forEach(it => { total++; if (state.groceryChecked[it.id]) checked++; }));
 
@@ -2174,6 +2451,8 @@
             </select>
           </form>
 
+          ${total === 0 ? `<div class="card" style="text-align:center;font-size:13px;color:var(--text-muted);">Your grocery list is empty. Add meals in the <strong>Planner</strong> tab or quick-add items above.</div>` : ''}
+
           ${AISLES.map((a) => !grouped[a].length ? '' : `
             <section class="card card-tight stack-sm">
               <h3 style="font-size:11.5px;font-weight:800;text-transform:uppercase;color:var(--primary);margin:0;">${esc(a)}</h3>
@@ -2183,7 +2462,7 @@
                   return `
                     <div class="row-between">
                       <label class="grocery-row ${ck ? 'checked' : ''}" style="flex:1;">
-                        <input type="checkbox" ${ck ? 'checked' : ''} onchange="window.app.toggleGrocery('${esc(it.id)}')" />
+                        <input type="checkbox" ${ck ? 'checked' : ''} onchange="window.app.toggleGrocery('${it.id}')" />
                         <span style="font-size:13.5px;font-weight:500;">${esc(it.label)}</span>
                       </label>
                       ${it.isCustom ? `<button class="icon-btn" style="width:30px;height:30px;color:var(--danger);" onclick="window.app.delCustomGrocery('${it.id}')">×</button>` : ''}
@@ -2197,8 +2476,57 @@
       }
 
       // =========================================================================
-      // 12. MODALS (GOALS, RECIPE DETAIL, CUSTOM MEAL, MEAL PICKER, PLANS, EXERCISES)
+      // 13. MODALS (WITH TARGETED LIST UPDATES FOR SEARCH INPUTS)
       // =========================================================================
+      function renderPickerListHtml(dayKey, slotKey) {
+        const slot = MEAL_SLOTS.find(s => s.key === slotKey);
+        const list = filterMealsList(pickerSearch, 'All').sort((a, b) => (a.category === slot.defaultCat ? -1 : 1));
+        if (!list.length) return `<div style="text-align:center;font-size:12.5px;color:var(--text-muted);padding:12px;">No matching meals.</div>`;
+        return list.map(m => `
+          <button class="log-item" style="width:100%;text-align:left;" onclick="window.app.assignPlanMeal('${dayKey}','${slotKey}','${m.id}')">
+            <div><div style="font-size:13.5px;font-weight:700;">${esc(m.title)}</div><div style="font-size:11px;color:var(--text-muted);">${m.kcal} kcal · ${m.p}g P · ${m.f}g F · ${m.category}</div></div>
+            <span class="badge badge-teal">Pick</span>
+          </button>
+        `).join('');
+      }
+
+      function renderPlanBrowserListHtml() {
+        const q = planSearch.trim().toLowerCase();
+        const plans = getAllPlans().filter(p => !q || p.name.toLowerCase().includes(q) || p.desc.toLowerCase().includes(q));
+        if (!plans.length) return `<div style="text-align:center;font-size:12.5px;color:var(--text-muted);padding:12px;">No matching plans.</div>`;
+        return plans.map(p => `
+          <div class="card card-tight stack-sm">
+            <div class="row-between">
+              <div>
+                <div style="font-size:14px;font-weight:800;">${esc(p.name)}</div>
+                <div style="font-size:11.5px;color:var(--text-muted);margin-top:2px;">${esc(p.desc)}</div>
+              </div>
+              <button class="btn btn-xs ${p.id === state.activePlanId ? 'btn-soft' : 'btn-primary'}" onclick="window.app.selectWorkoutPlan('${p.id}')">${p.id === state.activePlanId ? 'Active' : 'Use'}</button>
+            </div>
+          </div>
+        `).join('');
+      }
+
+      function renderExerciseBrowserListHtml() {
+        const q = exSearch.trim().toLowerCase();
+        const list = getAllExercises().filter((e) => {
+          if (exOnlyMyGear && !state.equipment[e.equip]) return false;
+          if (exMuscleFilter !== 'All' && e.muscle !== exMuscleFilter) return false;
+          if (!q) return true;
+          return e.name.toLowerCase().includes(q) || e.muscle.toLowerCase().includes(q) || e.equip.toLowerCase().includes(q);
+        });
+        if (!list.length) return `<div style="text-align:center;font-size:12.5px;color:var(--text-muted);padding:12px;">No exercises match your filters.</div>`;
+        return list.map(e => `
+          <div class="log-item">
+            <div>
+              <div style="font-size:13.5px;font-weight:700;">${esc(e.name)}</div>
+              <div style="font-size:11px;color:var(--text-muted);">${e.equip} · ${e.muscle} · ${e.sets}×${e.timed?e.reps+'s':e.reps}</div>
+            </div>
+            <button class="btn btn-xs btn-primary" onclick="window.app.addExerciseToDay('${e.id}')">+ Add</button>
+          </div>
+        `).join('');
+      }
+
       function renderModal() {
         const root = document.getElementById('modal-root');
         if (!activeModal) { root.classList.add('hidden'); root.innerHTML = ''; return; }
@@ -2241,7 +2569,7 @@
                 <div class="segmented">${[1,2,4].map(s => `<button class="${modalServings===s?'active':''}" onclick="window.app.setModalServings(${s})">${s}x</button>`).join('')}</div>
               </div>
               <div>
-                <h3 class="section-title" style="margin-bottom:6px;">Ingredients (${modalServings} Servings)</h3>
+                <h3 class="section-title" style="margin-bottom:6px;">Ingredients (${modalServings} ${modalServings === 1 ? 'Serving' : 'Servings'})</h3>
                 <ul style="margin:0;padding-left:18px;font-size:13.5px;display:flex;flex-direction:column;gap:4px;">
                   ${(m.ingredients || []).map(i => `<li><strong>${fmtQty(i.qty * modalServings)} ${esc(i.unit)}</strong> ${esc(i.name)}</li>`).join('')}
                 </ul>
@@ -2281,7 +2609,7 @@
                     <div class="grid-2" style="gap:5px;background:var(--surface-alt);padding:7px;border-radius:10px;">
                       <input class="input" style="min-height:36px;" placeholder="Ingredient name" value="${esc(ing.name)}" oninput="window.app.updMealFormIng(${i},'name',this.value)" />
                       <div class="row" style="gap:4px;">
-                        <input type="number" step="0.25" class="input" style="min-height:36px;width:62px;" value="${ing.qty}" oninput="window.app.updMealFormIng(${i},'qty',Number(this.value))" />
+                        <input type="number" step="0.25" min="0.25" class="input" style="min-height:36px;width:62px;" value="${ing.qty}" oninput="window.app.updMealFormIng(${i},'qty',Number(this.value))" />
                         <input class="input" style="min-height:36px;" placeholder="unit" value="${esc(ing.unit)}" oninput="window.app.updMealFormIng(${i},'unit',this.value)" />
                       </div>
                       <select class="select" style="min-height:34px;font-size:11.5px;grid-column:span 2;" onchange="window.app.updMealFormIng(${i},'aisle',this.value)">
@@ -2299,41 +2627,19 @@
         } else if (activeModal.type === 'mealPicker') {
           const { dayKey, slotKey } = activeModal;
           const slot = MEAL_SLOTS.find(s => s.key === slotKey);
-          const list = filterMealsList(pickerSearch, 'All').sort((a, b) => (a.category === slot.defaultCat ? -1 : 1));
           root.innerHTML = `
             <div class="modal-sheet stack-md">
               <div class="row-between"><div><h2 class="section-title" style="font-size:17px;">Pick ${slot.label}</h2><p class="section-sub">${WEEK_DAYS.find(d=>d.key===dayKey).label}</p></div><button class="icon-btn" onclick="window.app.closeModal()">✕</button></div>
-              <input class="input" placeholder="Search meals or ingredients..." value="${esc(pickerSearch)}" oninput="window.app.setPickerSearch(this.value)" />
-              <div class="stack-sm">
-                ${list.map(m => `
-                  <button class="log-item" style="width:100%;text-align:left;" onclick="window.app.assignPlanMeal('${dayKey}','${slotKey}','${m.id}')">
-                    <div><div style="font-size:13.5px;font-weight:700;">${esc(m.title)}</div><div style="font-size:11px;color:var(--text-muted);">${m.kcal} kcal · ${m.p}g P · ${m.f}g F · ${m.category}</div></div>
-                    <span class="badge badge-teal">Pick</span>
-                  </button>
-                `).join('')}
-              </div>
+              <input type="search" class="input" placeholder="Search meals or ingredients..." value="${esc(pickerSearch)}" oninput="window.app.setPickerSearch(this.value)" />
+              <div id="picker-results" class="stack-sm">${renderPickerListHtml(dayKey, slotKey)}</div>
             </div>
           `;
         } else if (activeModal.type === 'planBrowser') {
-          const q = planSearch.trim().toLowerCase();
-          const plans = getAllPlans().filter(p => !q || p.name.toLowerCase().includes(q) || p.desc.toLowerCase().includes(q));
           root.innerHTML = `
             <div class="modal-sheet stack-md">
               <div class="row-between"><h2 class="section-title" style="font-size:17px;">Browse Workout Plans</h2><button class="icon-btn" onclick="window.app.closeModal()">✕</button></div>
-              <input class="input" placeholder="Search plans (e.g., band, dumbbell, express)..." value="${esc(planSearch)}" oninput="window.app.setPlanSearch(this.value)" />
-              <div class="stack-sm">
-                ${plans.map(p => `
-                  <div class="card card-tight stack-sm">
-                    <div class="row-between">
-                      <div>
-                        <div style="font-size:14px;font-weight:800;">${esc(p.name)}</div>
-                        <div style="font-size:11.5px;color:var(--text-muted);margin-top:2px;">${esc(p.desc)}</div>
-                      </div>
-                      <button class="btn btn-xs ${p.id === state.activePlanId ? 'btn-soft' : 'btn-primary'}" onclick="window.app.selectWorkoutPlan('${p.id}')">${p.id === state.activePlanId ? 'Active' : 'Use'}</button>
-                    </div>
-                  </div>
-                `).join('')}
-              </div>
+              <input type="search" class="input" placeholder="Search plans (e.g., band, dumbbell, express)..." value="${esc(planSearch)}" oninput="window.app.setPlanSearch(this.value)" />
+              <div id="plan-browser-results" class="stack-sm">${renderPlanBrowserListHtml()}</div>
             </div>
           `;
         } else if (activeModal.type === 'customPlan') {
@@ -2344,7 +2650,7 @@
                 <div><label class="label">Plan Name</label><input id="cp-name" class="input" required placeholder="e.g., My 3-Day Dumbbell Split" /></div>
                 <div><label class="label">Description</label><input id="cp-desc" class="input" placeholder="Short note about this split..." /></div>
                 <div>
-                  <label class="label">Starter Workout Days (you can add/edit exercises on each day after)</label>
+                  <label class="label">Starter Workout Days (edit exercises per day after)</label>
                   <div class="grid-4">
                     ${WEEK_DAYS.map(d => `<label class="row" style="font-size:12px;font-weight:700;"><input type="checkbox" class="cp-day" value="${d.key}" ${['mon','thu'].includes(d.key)?'checked':''} /> ${d.short}</label>`).join('')}
                   </div>
@@ -2354,53 +2660,47 @@
             </div>
           `;
         } else if (activeModal.type === 'exerciseBrowser') {
-          const q = exSearch.trim().toLowerCase();
-          const list = getAllExercises().filter((e) => {
-            if (exOnlyMyGear && !state.equipment[e.equip]) return false;
-            if (exMuscleFilter !== 'All' && e.muscle !== exMuscleFilter) return false;
-            if (!q) return true;
-            return e.name.toLowerCase().includes(q) || e.muscle.toLowerCase().includes(q) || e.equip.toLowerCase().includes(q);
-          });
           root.innerHTML = `
             <div class="modal-sheet stack-md">
               <div class="row-between"><h2 class="section-title" style="font-size:17px;">Add Exercise (${WEEK_DAYS.find(d=>d.key===selectedWorkoutDay).short})</h2><button class="icon-btn" onclick="window.app.closeModal()">✕</button></div>
-              <input class="input" placeholder="Search 35+ exercises..." value="${esc(exSearch)}" oninput="window.app.setExSearch(this.value)" />
+              <input type="search" class="input" placeholder="Search 35+ exercises..." value="${esc(exSearch)}" oninput="window.app.setExSearch(this.value)" />
               <div class="row-between">
                 <label class="row" style="font-size:12px;font-weight:700;"><input type="checkbox" ${exOnlyMyGear?'checked':''} onchange="window.app.toggleExMyGear()" /> Matches My Gear</label>
                 <div class="scroll-x">${['All','Upper','Lower','Core','Conditioning'].map(m => `<button class="chip ${exMuscleFilter===m?'active':''}" onclick="window.app.setExMuscle('${m}')">${m}</button>`).join('')}</div>
               </div>
-              <div class="stack-sm">
-                ${list.map(e => `
-                  <div class="log-item">
-                    <div>
-                      <div style="font-size:13.5px;font-weight:700;">${esc(e.name)}</div>
-                      <div style="font-size:11px;color:var(--text-muted);">${e.equip} · ${e.muscle} · ${e.sets}×${e.timed?e.reps+'s':e.reps}</div>
-                    </div>
-                    <button class="btn btn-xs btn-primary" onclick="window.app.addExerciseToDay('${e.id}')">+ Add</button>
-                  </div>
-                `).join('')}
-              </div>
+              <div id="ex-browser-results" class="stack-sm">${renderExerciseBrowserListHtml()}</div>
               <form onsubmit="window.app.addCustomExercise(event)" class="card card-tight stack-sm" style="background:var(--surface-alt);">
                 <div style="font-size:12px;font-weight:800;">Or Create Brand-New Exercise</div>
                 <input id="ce-name" class="input" required placeholder="Exercise name" />
                 <div class="grid-3">
                   <select id="ce-equip" class="select"><option value="bodyweight">Bodyweight</option><option value="bands">Bands</option><option value="dumbbells">Dumbbells</option></select>
-                  <input id="ce-sets" type="number" min="1" class="input" value="3" placeholder="Sets" />
-                  <input id="ce-reps" type="number" min="1" class="input" value="12" placeholder="Reps" />
+                  <input id="ce-sets" type="number" min="1" max="10" class="input" value="3" placeholder="Sets" />
+                  <input id="ce-reps" type="number" min="1" max="100" class="input" value="12" placeholder="Reps" />
                 </div>
                 <button type="submit" class="btn btn-sm btn-secondary btn-block">Create &amp; Add to Day</button>
               </form>
+            </div>
+          `;
+        } else if (activeModal.type === 'resetConfirm') {
+          root.innerHTML = `
+            <div class="modal-sheet stack-md">
+              <div class="row-between"><h2 class="section-title" style="font-size:17px;color:var(--danger);">Reset All Local Data?</h2><button class="icon-btn" onclick="window.app.closeModal()">✕</button></div>
+              <p style="margin:0;font-size:13px;color:var(--text-muted);">This clears your logged meals, workouts, weight history, and custom items on this device and re-opens the Welcome Setup Screen. Consider exporting a JSON backup first.</p>
+              <div class="grid-2">
+                <button class="btn btn-secondary" onclick="window.app.closeModal()">Cancel</button>
+                <button class="btn btn-danger" onclick="window.app.confirmResetAllData()">Yes, Reset Everything</button>
+              </div>
             </div>
           `;
         }
       }
 
       // =========================================================================
-      // 13. MAIN RENDER & PUBLIC API
+      // 14. MAIN RENDER & PUBLIC API
       // =========================================================================
       function updateHeader() {
-        const day = getDayData(selectedDate);
-        const tot = day.meals.reduce((a, m) => ({ kcal: a.kcal + m.kcal, p: a.p + m.p }), { kcal: 0, p: 0 });
+        const day = peekDayData(selectedDate);
+        const tot = day.meals.reduce((a, m) => ({ kcal: a.kcal + (Number(m.kcal) || 0), p: a.p + (Number(m.p) || 0) }), { kcal: 0, p: 0 });
         const rem = state.goals.calories - tot.kcal;
         document.getElementById('header-date-label').textContent = formatDisplayDate(selectedDate);
         document.getElementById('header-cal-rem').textContent = rem >= 0 ? `${rem.toLocaleString()} left` : `${Math.abs(rem).toLocaleString()} over`;
@@ -2417,6 +2717,7 @@
         else if (currentTab === 'walk') main.innerHTML = renderWalkTab();
         else if (currentTab === 'groceries') main.innerHTML = renderGroceriesTab();
         renderModal();
+        renderWelcomeScreen();
       }
 
       window.app = {
@@ -2429,24 +2730,107 @@
         changeDate(d) { selectedDate = shiftDateKey(selectedDate, d); selectedWorkoutDay = getWeekDayKey(selectedDate); render(); },
         goToday() { selectedDate = getLocalDateKey(); selectedWorkoutDay = getWeekDayKey(selectedDate); render(); },
 
+        // Welcome Screen
+        welcomePickPreset(id) {
+          const p = GOAL_PRESETS.find((x) => x.id === id);
+          if (!p || !welcomeDraft) return;
+          welcomeDraft.presetId = id;
+          welcomeDraft.calories = p.calories;
+          welcomeDraft.protein = p.protein;
+          welcomeDraft.fat = p.fat;
+          renderWelcomeScreen();
+        },
+        welcomeField(k, v, rerender = false) {
+          if (!welcomeDraft) return;
+          welcomeDraft[k] = v;
+          if (k === 'calories' || k === 'protein' || k === 'fat') welcomeDraft.presetId = 'custom';
+          if (rerender) renderWelcomeScreen();
+        },
+        welcomeToggleEquip(k) {
+          if (!welcomeDraft) return;
+          welcomeDraft[k] = !welcomeDraft[k];
+          welcomeDraft.planId = pickRecommendedPlanId(welcomeDraft.bands, welcomeDraft.dumbbells);
+          renderWelcomeScreen();
+        },
+        welcomeSetTheme(t) {
+          currentTheme = t;
+          applyTheme(t);
+          renderWelcomeScreen();
+        },
+        openWelcomeAgain() {
+          initWelcomeDraft();
+          renderWelcomeScreen();
+        },
+        completeWelcome(skipped) {
+          if (skipped && state.onboarded) {
+            welcomeDraft = null;
+            renderWelcomeScreen();
+            return;
+          }
+          if (!skipped && welcomeDraft) {
+            state.goals = {
+              calories: Math.max(1200, Math.min(4500, Number(welcomeDraft.calories) || 2000)),
+              protein: Math.max(50, Math.min(350, Number(welcomeDraft.protein) || 150)),
+              fat: Math.max(20, Math.min(150, Number(welcomeDraft.fat) || 50)),
+              householdSize: Math.max(1, Math.min(6, Number(welcomeDraft.householdSize) || 1))
+            };
+            state.equipment = { bodyweight: true, bands: !!welcomeDraft.bands, dumbbells: !!welcomeDraft.dumbbells };
+            state.activePlanId = planMap.has(welcomeDraft.planId) ? welcomeDraft.planId : 'bw_4day';
+            state.profile = {
+              walkLabel: welcomeDraft.walkLabel || 'Daily Walk',
+              walkDuration: Math.max(5, Math.min(180, Number(welcomeDraft.walkDuration) || 30))
+            };
+            const wt = parseFloat(welcomeDraft.startWeight);
+            if (!isNaN(wt) && wt >= 60 && wt <= 600) {
+              const today = getLocalDateKey();
+              const idx = state.weights.findIndex((w) => w.date === today);
+              if (idx >= 0) state.weights[idx].lbs = wt;
+              else state.weights.push({ date: today, lbs: wt });
+            }
+            if (welcomeDraft.prefillMeals) {
+              state.weeklyPlan = buildBalancedWeekPlan();
+            }
+          }
+          state.onboarded = true;
+          welcomeDraft = null;
+          saveState();
+          render();
+          showToast(skipped ? 'Starter defaults loaded!' : 'Your Daily Fit setup is ready!', 'success');
+        },
+
         // Goals
         openGoalsModal() { activeModal = { type: 'goals' }; renderModal(); },
         fillGoalPreset(c, p, f) { document.getElementById('g-cal').value = c; document.getElementById('g-prot').value = p; document.getElementById('g-fat').value = f; },
         saveGoals(e) {
           e.preventDefault();
           state.goals = {
-            calories: Math.max(1200, Math.min(4500, Number(document.getElementById('g-cal').value) || 2150)),
-            protein: Math.max(50, Math.min(350, Number(document.getElementById('g-prot').value) || 175)),
-            fat: Math.max(20, Math.min(150, Number(document.getElementById('g-fat').value) || 45)),
-            householdSize: Math.max(1, Math.min(6, Number(document.getElementById('g-hh').value) || 2))
+            calories: Math.max(1200, Math.min(4500, Number(document.getElementById('g-cal').value) || 2000)),
+            protein: Math.max(50, Math.min(350, Number(document.getElementById('g-prot').value) || 150)),
+            fat: Math.max(20, Math.min(150, Number(document.getElementById('g-fat').value) || 50)),
+            householdSize: Math.max(1, Math.min(6, Number(document.getElementById('g-hh').value) || 1))
           };
           saveState(); activeModal = null; render(); showToast('Goals updated!', 'success');
         },
 
-        // Meals & Recipes
-        setMealSearch(v) { mealSearch = v; render(); },
-        setMealChip(c) { mealChip = c; render(); },
-        openRecipeModal(id) { modalServings = 1; modalLogMult = 1; activeModal = { type: 'recipe', mealId: id }; renderModal(); },
+        // Meals & Recipes (targeted DOM update on search prevents iOS keyboard dismissal)
+        setMealSearch(v) {
+          mealSearch = v;
+          const el = document.getElementById('meal-library-results');
+          if (el) el.innerHTML = renderMealLibraryItemsHtml();
+        },
+        setMealChip(c) {
+          mealChip = c;
+          const el = document.getElementById('meal-library-results');
+          if (el) {
+            el.innerHTML = renderMealLibraryItemsHtml();
+            document.querySelectorAll('#meal-chip-bar .chip').forEach((btn) => {
+              btn.classList.toggle('active', btn.textContent === c);
+            });
+          } else {
+            render();
+          }
+        },
+        openRecipeModal(id) { modalServings = 1; activeModal = { type: 'recipe', mealId: id }; renderModal(); },
         setModalServings(s) { modalServings = s; renderModal(); },
         openCustomMealModal(id = null) {
           const ex = id ? getMealById(id) : null;
@@ -2464,28 +2848,41 @@
             id: activeModal.mealId || ('cm_' + Date.now()),
             title,
             category: document.getElementById('cm-cat').value,
-            prepMin: Number(document.getElementById('cm-prep').value) || 15,
-            kcal: Number(document.getElementById('cm-kcal').value) || 0,
-            p: Number(document.getElementById('cm-p').value) || 0,
-            f: Number(document.getElementById('cm-f').value) || 0,
+            prepMin: Math.max(1, Number(document.getElementById('cm-prep').value) || 15),
+            kcal: Math.max(0, Number(document.getElementById('cm-kcal').value) || 0),
+            p: Math.max(0, Number(document.getElementById('cm-p').value) || 0),
+            f: Math.max(0, Number(document.getElementById('cm-f').value) || 0),
             tags: ['Custom'],
             isCustom: true,
-            ingredients: mealFormIngredients.filter(i => i.name.trim()),
+            ingredients: mealFormIngredients.filter(i => i.name.trim()).map(i => ({ ...i, qty: Math.max(0.25, Number(i.qty) || 1) })),
             steps: document.getElementById('cm-steps').value.split('\n').map(s => s.trim()).filter(Boolean),
             coachTip: document.getElementById('cm-tip').value.trim()
           };
           const idx = state.customMeals.findIndex(m => m.id === mealObj.id);
           if (idx >= 0) state.customMeals[idx] = mealObj; else state.customMeals.push(mealObj);
+          rebuildIndexMaps();
           saveState(); activeModal = null; render(); showToast(`Saved "${title}"!`, 'success');
         },
         deleteCustomMeal(id) {
           state.customMeals = state.customMeals.filter(m => m.id !== id);
+          // Clean any dangling references from weeklyPlan
+          WEEK_DAYS.forEach((d) => {
+            const p = state.weeklyPlan[d.key];
+            if (!p) return;
+            MEAL_SLOTS.forEach((s) => {
+              if (p[s.key] === id) {
+                p[s.key] = null;
+                if (s.key === 'lunch') p.lunchIsLeftover = false;
+              }
+            });
+          });
+          rebuildIndexMaps();
           saveState(); activeModal = null; render(); showToast('Custom meal deleted.', 'info');
         },
         logMeal(id, slot, mult = 1) {
           const m = getMealById(id); if (!m) return;
           getDayData(selectedDate).meals.push({
-            id: 'lm_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5),
+            id: 'lm_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
             sourceId: m.id, name: m.title, slot,
             baseKcal: m.kcal, baseP: m.p, baseF: m.f,
             kcal: Math.round(m.kcal * mult), p: Math.round(m.p * mult), f: Math.round(m.f * mult)
@@ -2495,7 +2892,10 @@
         scaleLoggedMeal(id, mult) {
           const m = getDayData(selectedDate).meals.find(x => x.id === id);
           if (!m) return;
-          const bk = m.baseKcal || m.kcal, bp = m.baseP || m.p, bf = m.baseF || m.f;
+          const bk = m.baseKcal != null ? m.baseKcal : m.kcal;
+          const bp = m.baseP != null ? m.baseP : m.p;
+          const bf = m.baseF != null ? m.baseF : m.f;
+          m.baseKcal = bk; m.baseP = bp; m.baseF = bf;
           m.kcal = Math.round(bk * mult); m.p = Math.round(bp * mult); m.f = Math.round(bf * mult);
           saveState(); render();
         },
@@ -2506,18 +2906,28 @@
           const yDay = state.days[shiftDateKey(selectedDate, -1)];
           const dins = yDay ? yDay.meals.filter(m => m.slot === 'Dinner') : [];
           if (!dins.length) { showToast('No dinner logged yesterday.', 'info'); return; }
-          dins.forEach(d => getDayData(selectedDate).meals.push({ ...d, id: 'lm_' + Date.now() + Math.random(), slot: 'Lunch', name: d.name + ' (Leftover)' }));
+          dins.forEach(d => {
+            const cleanName = d.name.replace(/\s*\(Leftover\)$/, '');
+            getDayData(selectedDate).meals.push({
+              ...d,
+              id: 'lm_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+              slot: 'Lunch',
+              name: cleanName + ' (Leftover)'
+            });
+          });
           saveState(); render(); showToast('Copied yesterday’s dinner to Lunch!', 'success');
         },
         handleQuickFood(e) {
           e.preventDefault();
           const name = document.getElementById('qf-name').value.trim();
           if (!name) return;
+          const kcal = Math.max(0, Number(document.getElementById('qf-kcal').value) || 0);
+          const p = Math.max(0, Number(document.getElementById('qf-p').value) || 0);
+          const f = Math.max(0, Number(document.getElementById('qf-f').value) || 0);
           getDayData(selectedDate).meals.push({
-            id: 'lm_' + Date.now(), name, slot: document.getElementById('qf-slot').value,
-            kcal: Number(document.getElementById('qf-kcal').value) || 0,
-            p: Number(document.getElementById('qf-p').value) || 0,
-            f: Number(document.getElementById('qf-f').value) || 0
+            id: 'lm_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+            name, slot: document.getElementById('qf-slot').value,
+            baseKcal: kcal, baseP: p, baseF: f, kcal, p, f
           });
           saveState(); render(); showToast(`Logged "${name}"`, 'success');
         },
@@ -2527,7 +2937,13 @@
         togglePlannerOverview(v) { plannerOverviewMode = v; render(); },
         toggleAutoLink() { state.autoLinkLeftovers = !state.autoLinkLeftovers; saveState(); render(); },
         openMealPicker(dayKey, slotKey) { pickerSearch = ''; activeModal = { type: 'mealPicker', dayKey, slotKey }; renderModal(); },
-        setPickerSearch(v) { pickerSearch = v; renderModal(); },
+        setPickerSearch(v) {
+          pickerSearch = v;
+          if (activeModal && activeModal.type === 'mealPicker') {
+            const el = document.getElementById('picker-results');
+            if (el) el.innerHTML = renderPickerListHtml(activeModal.dayKey, activeModal.slotKey);
+          }
+        },
         assignPlanMeal(dayKey, slotKey, mealId) {
           if (!state.weeklyPlan[dayKey]) state.weeklyPlan[dayKey] = {};
           state.weeklyPlan[dayKey][slotKey] = mealId;
@@ -2548,10 +2964,7 @@
           }
         },
         autoFillBalancedWeek() { state.weeklyPlan = buildBalancedWeekPlan(); saveState(); render(); showToast('Balanced 7-day plan filled!', 'success'); },
-        clearWeekPlan() {
-          WEEK_DAYS.forEach(d => { state.weeklyPlan[d.key] = { breakfast: null, amSnack: null, lunch: null, pmSnack: null, dinner: null, lunchIsLeftover: false }; });
-          saveState(); render();
-        },
+        clearWeekPlan() { state.weeklyPlan = createEmptyWeekPlan(); saveState(); render(); showToast('Weekly plan cleared.', 'info'); },
 
         // Workout & Equipment
         toggleEquip(k) { state.equipment[k] = !state.equipment[k]; saveState(); render(); },
@@ -2565,7 +2978,11 @@
         },
         selectWorkoutDay(k) { selectedWorkoutDay = k; render(); },
         openPlanBrowser() { planSearch = ''; activeModal = { type: 'planBrowser' }; renderModal(); },
-        setPlanSearch(v) { planSearch = v; renderModal(); },
+        setPlanSearch(v) {
+          planSearch = v;
+          const el = document.getElementById('plan-browser-results');
+          if (el) el.innerHTML = renderPlanBrowserListHtml();
+        },
         selectWorkoutPlan(id) { state.activePlanId = id; saveState(); activeModal = null; render(); showToast('Workout plan switched!', 'success'); },
         openCustomPlanModal() { activeModal = { type: 'customPlan' }; renderModal(); },
         saveCustomPlan(e) {
@@ -2578,10 +2995,15 @@
           const id = 'cp_' + Date.now();
           state.customPlans.push({ id, name, equip: ['bodyweight'], desc: document.getElementById('cp-desc').value.trim() || 'Custom split', schedule });
           state.activePlanId = id;
+          rebuildIndexMaps();
           saveState(); activeModal = null; render(); showToast(`Created "${name}"!`, 'success');
         },
         openExerciseBrowser() { exSearch = ''; activeModal = { type: 'exerciseBrowser' }; renderModal(); },
-        setExSearch(v) { exSearch = v; renderModal(); },
+        setExSearch(v) {
+          exSearch = v;
+          const el = document.getElementById('ex-browser-results');
+          if (el) el.innerHTML = renderExerciseBrowserListHtml();
+        },
         toggleExMyGear() { exOnlyMyGear = !exOnlyMyGear; renderModal(); },
         setExMuscle(m) { exMuscleFilter = m; renderModal(); },
         addExerciseToDay(exId) {
@@ -2604,10 +3026,11 @@
           const id = 'ce_' + Date.now();
           state.customExercises.push({
             id, name, equip: document.getElementById('ce-equip').value, muscle: 'Upper',
-            sets: Number(document.getElementById('ce-sets').value) || 3,
-            reps: Number(document.getElementById('ce-reps').value) || 12,
+            sets: Math.max(1, Math.min(10, Number(document.getElementById('ce-sets').value) || 3)),
+            reps: Math.max(1, Math.min(100, Number(document.getElementById('ce-reps').value) || 12)),
             timed: false, rest: 60, cue: 'Custom exercise', video: ytSearch(name)
           });
+          rebuildIndexMaps();
           this.addExerciseToDay(id);
         },
         adjustSetReps(exId, idx, d) {
@@ -2617,63 +3040,108 @@
         updateSetLoad(exId, idx, val) {
           getWorkoutSetLogs(selectedDate, exId)[idx].load = val; saveState();
         },
-        toggleSetDone(exId, idx, restSec, exName) {
+        toggleSetDone(exId, idx) {
+          const ex = getExerciseById(exId);
           const s = getWorkoutSetLogs(selectedDate, exId);
           s[idx].done = !s[idx].done; saveState(); render();
-          if (s[idx].done) startRestTimer(restSec, exName);
+          if (s[idx].done && ex) startRestTimer(ex.rest || 60, ex.name);
         },
         toggleWorkTimer(exId, sec) { toggleWorkTimer(exId, sec); },
-        adjustRestTimer(d) { restTimer.remaining = Math.max(5, restTimer.remaining + d); renderRestBar(); },
-        toggleRestTimerPause() { restTimer.paused = !restTimer.paused; renderRestBar(); },
+        adjustRestTimer(d) {
+          restTimer.remaining = Math.max(5, restTimer.remaining + d);
+          restTimer.endTime = Date.now() + restTimer.remaining * 1000;
+          renderRestBar();
+        },
+        toggleRestTimerPause() {
+          restTimer.paused = !restTimer.paused;
+          if (!restTimer.paused) restTimer.endTime = Date.now() + restTimer.remaining * 1000;
+          renderRestBar();
+        },
         stopRestTimer() { stopRestTimer(); },
         saveWorkoutSession() {
           const plan = getActivePlan();
           const ids = getPlanDayExerciseIds(plan.id, selectedWorkoutDay);
           let totalSets = 0;
-          ids.forEach(id => getWorkoutSetLogs(selectedDate, id).forEach(s => { if (s.done) totalSets++; }));
+          ids.forEach(id => peekWorkoutSetLogs(selectedDate, id).forEach(s => { if (s.done) totalSets++; }));
           if (!totalSets) { showToast('Check off at least 1 set first.', 'warn'); return; }
           state.workoutHistory.push({ id: 'wh_' + Date.now(), date: selectedDate, planName: plan.name, totalSets });
           stopRestTimer(); saveState(); render(); showToast(`Saved workout (${totalSets} sets)!`, 'success');
         },
 
-        // Walk & Weight
+        // Walk, Weight & Backup
         toggleWalkDone() { const d = getDayData(selectedDate); d.walk.completed = !d.walk.completed; saveState(); render(); },
-        setWalk(k, v) { getDayData(selectedDate).walk[k] = v; saveState(); render(); },
+        setWalk(k, v) {
+          const d = getDayData(selectedDate);
+          d.walk[k] = k === 'duration' ? Math.max(5, Math.min(180, Number(v) || 30)) : v;
+          saveState(); render();
+        },
         toggleHabit(k) { const d = getDayData(selectedDate); d.habits[k] = !d.habits[k]; saveState(); render(); },
         logWeight(e) {
           e.preventDefault();
-          const v = parseFloat(document.getElementById('wt-val').value); if (isNaN(v)) return;
+          const v = parseFloat(document.getElementById('wt-val').value);
+          if (isNaN(v) || v < 60 || v > 600) return;
           const idx = state.weights.findIndex(w => w.date === selectedDate);
           if (idx >= 0) state.weights[idx].lbs = v; else state.weights.push({ date: selectedDate, lbs: v });
           saveState(); render(); showToast(`Logged ${v.toFixed(1)} lbs`, 'success');
         },
-        toggleSchedule() { scheduleExpanded = !scheduleExpanded; render(); },
+        deleteWeight(dateKey) {
+          state.weights = state.weights.filter(w => w.date !== dateKey);
+          saveState(); render(); showToast('Weigh-in removed.', 'info');
+        },
         exportJson() {
+          pruneStateForStorage();
+          const url = URL.createObjectURL(new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' }));
           const a = document.createElement('a');
-          a.href = URL.createObjectURL(new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' }));
+          a.href = url;
           a.download = `daily-fit-backup-${getLocalDateKey()}.json`;
           document.body.appendChild(a); a.click(); document.body.removeChild(a);
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
           showToast('JSON backup exported!', 'success');
         },
         importJson(e) {
           const f = e.target.files && e.target.files[0]; if (!f) return;
           const r = new FileReader();
           r.onload = () => {
-            try { state = { ...defaultState(), ...JSON.parse(r.result) }; saveState(); render(); showToast('Backup restored!', 'success'); }
-            catch (err) { showToast('Invalid JSON file.', 'warn'); }
+            try {
+              const parsed = JSON.parse(r.result);
+              if (!parsed || typeof parsed !== 'object') throw new Error('Invalid');
+              state = normalizeLoadedState(parsed);
+              rebuildIndexMaps();
+              saveState(); render(); showToast('Backup restored!', 'success');
+            } catch (err) {
+              showToast('Invalid JSON backup file.', 'warn');
+            }
           };
           r.readAsText(f);
+          e.target.value = '';
         },
         downloadAppIcon() {
-          const url = cachedIcon180DataUrl || renderAppIconDataUrl(180);
+          const url = renderAppIconDataUrl(180);
           const a = document.createElement('a');
           a.href = url; a.download = 'apple-touch-icon.png';
           document.body.appendChild(a); a.click(); document.body.removeChild(a);
           showToast('Downloaded 180×180 App Icon PNG!', 'success');
         },
+        openResetModal() { activeModal = { type: 'resetConfirm' }; renderModal(); },
+        confirmResetAllData() {
+          stopRestTimer();
+          clearInterval(workTimer.interval);
+          workTimer.active = false;
+          try { localStorage.removeItem(STORAGE_KEY); } catch (e) {}
+          state = defaultState();
+          rebuildIndexMaps();
+          activeModal = null;
+          initWelcomeDraft();
+          render();
+          showToast('All local data cleared.', 'info');
+        },
 
         // Groceries
-        toggleGrocery(id) { state.groceryChecked[id] = !state.groceryChecked[id]; saveState(); render(); },
+        toggleGrocery(id) {
+          if (state.groceryChecked[id]) delete state.groceryChecked[id];
+          else state.groceryChecked[id] = true;
+          saveState(); render();
+        },
         resetGroceryChecks() { state.groceryChecked = {}; saveState(); render(); showToast('Checks reset.', 'info'); },
         addCustomGrocery(e) {
           e.preventDefault();
@@ -2681,7 +3149,11 @@
           state.customGroceries.push({ id: 'cg_' + Date.now(), name, aisle: document.getElementById('cg-aisle').value });
           saveState(); render();
         },
-        delCustomGrocery(id) { state.customGroceries = state.customGroceries.filter(c => c.id !== id); saveState(); render(); },
+        delCustomGrocery(id) {
+          state.customGroceries = state.customGroceries.filter(c => c.id !== id);
+          delete state.groceryChecked[id];
+          saveState(); render();
+        },
         copyForIosNotes() {
           const ok = copyText(buildIosNotesText());
           if (ok) showToast('Copied! Paste into Apple Notes & tap Checklist.', 'success');
@@ -2695,6 +3167,7 @@
 
       initPwaIconsAndManifest();
       applyTheme(currentTheme);
+      if (!state.onboarded) initWelcomeDraft();
       render();
     })();
   </script>
