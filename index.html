@@ -650,16 +650,14 @@
     .toast.error { background: #dc2626; }
     .toast.info { background: #1e293b; }
 
-    .code-box {
+    .callout-box {
       padding: 10px 12px;
-      border-radius: 10px;
-      background: var(--surface-alt);
-      border: 1px dashed var(--border);
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      border-radius: 11px;
+      background: var(--amber-soft);
+      color: var(--amber);
       font-size: 12px;
-      word-break: break-all;
-      color: var(--primary);
       font-weight: 700;
+      line-height: 1.4;
     }
 
     @media (min-width: 560px) {
@@ -972,7 +970,7 @@
         return {
           onboarded: false,
           goals: { calories: 2000, protein: 150, carbs: 210, fat: 55, steps: 8000, burn: 500, addBurnToBudget: false },
-          profile: { heightIn: null, age: null, sex: 'male', walkLabel: 'Daily Walk', walkDuration: 30, usdaApiKey: '' },
+          profile: { heightIn: null, age: null, sex: 'male', walkLabel: 'Daily Walk', walkDuration: 30, usdaApiKey: '', shortcutName: 'Sync Steps' },
           days: {},
           savedFoods: [],
           equipment: { bodyweight: true, bands: false, dumbbells: false },
@@ -1028,12 +1026,23 @@
           .replace(/'/g, '&#39;');
       }
 
-      function getShortcutBaseHref() {
-        if (window.location.origin && window.location.origin !== 'null') {
-          return `${window.location.origin}${window.location.pathname}?steps=`;
+      function parseStepsText(raw) {
+        const s = String(raw || '').trim();
+        if (!s) return null;
+        let target = '';
+        const paramMatch = s.match(/steps\s*[:=]\s*([0-9,]+(?:\.[0-9]+)?)/i);
+        if (paramMatch) {
+          target = paramMatch[1];
+        } else {
+          const directMatch = s.match(/^([0-9,]+(?:\.[0-9]+)?)\s*(?:steps?)?$/i);
+          if (directMatch) target = directMatch[1];
+          else return null;
         }
-        return 'https://<your-username>.github.io/daily-fit/?steps=';
+        const num = Number(target.replace(/,/g, ''));
+        if (!Number.isFinite(num) || num < 0 || num > 200000) return null;
+        return Math.round(num);
       }
+
       function isDayEmpty(d, defaultWalkDur) {
         if (!d || typeof d !== 'object') return true;
         const defDur = Number(defaultWalkDur) || 30;
@@ -1071,7 +1080,8 @@
           sex: (rp.sex === 'female' || rp.sex === 'other') ? rp.sex : 'male',
           walkLabel: cleanStr(rp.walkLabel, 28, 'Daily Walk') || 'Daily Walk',
           walkDuration: Math.round(clampNum(rp.walkDuration, 5, 240, 30)),
-          usdaApiKey: cleanStr(rp.usdaApiKey, 128, '')
+          usdaApiKey: cleanStr(rp.usdaApiKey, 128, ''),
+          shortcutName: cleanStr(rp.shortcutName, 40, 'Sync Steps') || 'Sync Steps'
         };
 
         const savedFoods = Array.isArray(raw.savedFoods)
@@ -1509,58 +1519,6 @@
         toastTimer = setTimeout(() => { el.classList.add('hidden'); }, 2800);
       }
 
-      function copyTextReliable(text) {
-        try {
-          const ta = document.createElement('textarea');
-          ta.value = text;
-          ta.setAttribute('readonly', '');
-          ta.style.position = 'fixed';
-          ta.style.opacity = '0';
-          document.body.appendChild(ta);
-          ta.focus();
-          ta.select();
-          const ok = document.execCommand('copy');
-          document.body.removeChild(ta);
-          if (ok) return true;
-        } catch (e) {}
-        try {
-          if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(text);
-            return true;
-          }
-        } catch (e) {}
-        return false;
-      }
-
-      function handleUrlSyncParams() {
-        try {
-          const params = new URLSearchParams(window.location.search || '');
-          const rawSteps = params.get('steps');
-          if (rawSteps == null) return;
-          const cleaned = String(rawSteps).replace(/,/g, '').trim();
-          if (!cleaned) return;
-          const parsedNum = Number(cleaned);
-          if (!Number.isFinite(parsedNum) || parsedNum < 0 || parsedNum > 200000) return;
-
-          const steps = Math.round(parsedNum);
-          const rawDate = params.get('date');
-          const targetDate = (rawDate && DATE_KEY_RE.test(rawDate)) ? rawDate : getLocalDateKey();
-          const day = getDayData(targetDate);
-          day.steps = steps;
-          day.stepsSource = 'Apple Health';
-          selectedDate = targetDate;
-          selectedWorkoutDay = getWeekdayKeyFromDate(targetDate);
-          state.onboarded = true;
-          saveState();
-          currentTab = 'activity';
-          setTimeout(() => showToast(`Synced ${steps.toLocaleString()} steps from Apple Health!`, 'success'), 150);
-
-          if (window.history && window.history.replaceState) {
-            window.history.replaceState({}, document.title, window.location.pathname);
-          }
-        } catch (e) {}
-      }
-
       // =========================================================================
       // 4. DAY DATA, BODY METRICS & CALORIE BURN CALCULATORS
       // =========================================================================
@@ -1686,7 +1644,6 @@
           if (ex.timed) {
             activeMins += (Number(s.reps) || ex.reps || 40) / 60;
           } else {
-            // ~3.5 seconds under tension + brief recovery transition (~0.75 min/set equivalent active work)
             const repMins = ((Number(s.reps) || ex.reps || 12) * 3.5) / 60;
             activeMins += Math.max(0.45, repMins + 0.3);
           }
@@ -1710,7 +1667,6 @@
 
       function calcStepsBurn(steps, bm) {
         if (!steps || steps <= 0) return 0;
-        // ~0.53 kcal per lb per mile walked (calibrated by stride length from height)
         const miles = steps * bm.strideMiles;
         return Math.round(miles * bm.effWeightLbs * 0.53);
       }
@@ -1733,7 +1689,6 @@
         const workout = calcWorkoutBurn(dateKey);
         const stepsBurn = calcStepsBurn(day.steps, bm);
         const walkEst = calcWalkBurn(day.walk, bm.weightKg);
-        // Avoid double-counting: only add walk burn if user has 0 steps OR explicitly toggled countSeparately
         const walkCounted = (day.walk && day.walk.completed && (day.steps === 0 || day.walk.countSeparately)) ? walkEst : 0;
         const cardio = calcCardioBurn(day.cardio);
         const activity = stepsBurn + walkCounted + cardio;
@@ -1822,7 +1777,6 @@
         }
       }
 
-      // Parse fractions ("1 1/2", "1/2", "2.5") into numeric quantity
       function parseFractionToken(tok) {
         const s = String(tok || '').trim();
         if (!s) return NaN;
@@ -1845,7 +1799,6 @@
         let rest = line;
         let qty = 1;
 
-        // Match leading mixed number (1 1/2), fraction (1/2), or decimal (1.5)
         const numMatch = rest.match(/^(\d+\s+\d+\/\d+|\d+\/\d+|\d+(?:\.\d+)?)\s*(.*)$/);
         if (numMatch) {
           const token = numMatch[1].trim();
@@ -1859,7 +1812,6 @@
           rest = (numMatch[2] || '').trim();
         }
 
-        // Match unit
         let unit = 'unit';
         const unitMatch = rest.match(/^(lbs?|pounds?|oz|ounces?|kg|kilograms?|g|grams?|ml|l|liters?|cups?|c\.|tbsps?|tablespoons?|tsps?|teaspoons?|slices?|scoops?|cans?|cloves?|bunches?|stalks?|sprays?|handfuls?|servings?)\b\s*(.*)$/i);
         if (unitMatch) {
@@ -1879,7 +1831,6 @@
           rest = (unitMatch[2] || '').replace(/^of\s+/i, '').replace(/^[,.\-:\s]+/, '').trim();
         }
 
-        // Size modifier
         let sizeMult = 1;
         const sizeMatch = rest.match(/^(small|medium|med|large|lg)\b\s*(.*)$/i);
         if (sizeMatch && sizeMatch[2]) {
@@ -1913,7 +1864,6 @@
         return q * (staple && staple.unitG ? staple.unitG : 100);
       }
 
-      // Zero-allocation whole-word phrase matcher (prevents "eggplant" -> "egg", "butternut" -> "butter")
       function isWordCharCode(code) {
         return (code >= 48 && code <= 57) || (code >= 97 && code <= 122);
       }
@@ -1958,7 +1908,6 @@
 
         let found = null;
 
-        // 1. Optional USDA FoodData Central lookup if user saved a free personal API key
         const usdaKey = (state.profile && state.profile.usdaApiKey || '').trim();
         if (usdaKey) {
           try {
@@ -1988,7 +1937,6 @@
           }
         }
 
-        // 2. Open Food Facts online fallback (free, no key needed)
         if (!found) {
           try {
             const offUrl = `https://world.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(query)}&search_simple=1&action=process&json=1&page_size=5&fields=product_name,nutriments`;
@@ -2942,6 +2890,7 @@
         const burn = getDailyBurnSummary(selectedDate);
         const bm = getBodyMetrics();
         const walk = day.walk;
+        const shortcutName = state.profile.shortcutName || 'Sync Steps';
 
         return `
           ${buildDateBarHtml()}
@@ -2980,15 +2929,21 @@
             </div>
           </section>
 
-          <!-- Steps Counter -->
+          <!-- Steps Counter + Home Screen Apple Health Sync -->
           <section class="card stack-sm">
             <div class="row-between">
               <h3 class="section-title">👟 Daily Steps</h3>
               <button class="btn btn-secondary btn-xs" onclick="window.app.openShortcutModal()">Setup iOS Sync</button>
             </div>
+
+            <div class="grid-2">
+              <button type="button" class="btn btn-soft btn-sm" onclick="window.app.runHealthShortcut()">▶ Run "${esc(shortcutName)}"</button>
+              <button type="button" class="btn btn-primary btn-sm" onclick="window.app.pasteHealthSteps()">📋 Paste Steps</button>
+            </div>
+
             <form class="row" onsubmit="window.app.saveStepsForm(event)">
-              <input id="steps-input" class="input" type="number" min="0" max="200000" placeholder="Enter steps" value="${day.steps || ''}" />
-              <button type="submit" class="btn btn-primary btn-sm">Set</button>
+              <input id="steps-input" class="input" type="text" inputmode="numeric" placeholder="Enter or paste steps" value="${day.steps || ''}" onpaste="window.app.handleStepsPaste(event)" />
+              <button type="submit" class="btn btn-secondary btn-sm">Set</button>
             </form>
             <div class="row-wrap" style="gap:6px;">
               <button class="chip" onclick="window.app.addSteps(1000)">+1,000</button>
@@ -3405,25 +3360,35 @@
             </div>
           `;
         } else if (activeModal.type === 'shortcut') {
-          const baseHref = getShortcutBaseHref();
+          const shortcutName = state.profile.shortcutName || 'Sync Steps';
           root.innerHTML = `
             <div class="modal-sheet stack-md">
               <div class="row-between">
                 <h2 class="section-title" style="font-size:17px;">Apple Health Steps Sync</h2>
                 <button class="icon-btn" onclick="window.app.closeModal()">✕</button>
               </div>
-              <p class="section-sub" style="margin:0;">Safari blocks web apps from reading HealthKit directly, so use this free 3-step Apple Shortcut to pull today's steps straight into Daily Fit:</p>
-              <div class="stack-sm">
-                <div class="label">Your App URL Prefix</div>
-                <div class="code-box">${esc(baseHref)}</div>
-                <button class="btn btn-primary btn-sm" onclick="window.app.copyShortcutUrl()">📋 Copy URL Prefix</button>
+              <div class="callout-box">
+                100% On-Device Sync: Your Shortcut copies today's steps to your iPhone clipboard so your health data stays strictly local inside this Home Screen app—never sent through a URL or Safari.
               </div>
-              <ol style="margin:0;padding-left:18px;font-size:12.5px;display:flex;flex-direction:column;gap:6px;">
-                <li>Open Apple <strong>Shortcuts</strong> and tap <strong>+</strong>.</li>
-                <li>Add <strong>Find Health Samples</strong> → Type: <strong>Steps</strong> → Filter: <strong>Start Date is Today</strong>.</li>
-                <li>Add <strong>Calculate Statistics</strong> → change Average to <strong>Sum</strong>.</li>
-                <li>Add <strong>Open URLs</strong> → paste your URL prefix and tap the <strong>Sum</strong> variable directly after <code>=</code>.</li>
-              </ol>
+              <div class="stack-sm">
+                <div class="label">1. Set Up Your Apple Shortcut (3 Actions)</div>
+                <ol style="margin:0;padding-left:18px;font-size:12.5px;display:flex;flex-direction:column;gap:6px;">
+                  <li><strong>Find Health Samples</strong> → Type: <strong>Steps</strong> → Filter: <strong>Start Date is Today</strong>.</li>
+                  <li><strong>Calculate Statistics</strong> → change Average to <strong>Sum</strong>.</li>
+                  <li><strong>Copy to Clipboard</strong> → copy <strong>Sum</strong>.</li>
+                </ol>
+              </div>
+              <form class="stack-sm" onsubmit="window.app.saveShortcutName(event)">
+                <label class="label" for="sc-name-input">2. Your Exact Shortcut Name</label>
+                <div class="row">
+                  <input id="sc-name-input" class="input" maxlength="40" value="${esc(shortcutName)}" placeholder="Sync Steps" required />
+                  <button type="submit" class="btn btn-primary btn-sm">Save</button>
+                </div>
+              </form>
+              <div class="stack-sm">
+                <div class="label">3. Daily 2-Tap Sync Inside Home Screen App</div>
+                <p class="section-sub" style="margin:0;">Tap <strong>▶ Run "${esc(shortcutName)}"</strong> in the Activity tab, tap <strong>◀ Daily Fit</strong> (top-left of iPhone) to return, then tap <strong>📋 Paste Steps</strong>.</p>
+              </div>
             </div>
           `;
         } else if (activeModal.type === 'resetConfirm') {
@@ -4079,17 +4044,72 @@
         },
         toggleWorkTimer(exId, sec) { toggleWorkTimer(exId, sec); },
 
-        // ---- Activity Actions ----
+        // ---- Activity & Apple Health Clipboard Bridge ----
         openShortcutModal() { activeModal = { type: 'shortcut' }; renderModal(); },
 
-        copyShortcutUrl() {
-          const ok = copyTextReliable(getShortcutBaseHref());
-          showToast(ok ? 'URL prefix copied!' : 'Select and copy the URL box above.', ok ? 'success' : 'info');
+        saveShortcutName(e) {
+          e.preventDefault();
+          const name = cleanStr(document.getElementById('sc-name-input').value, 40, 'Sync Steps') || 'Sync Steps';
+          state.profile.shortcutName = name;
+          saveState();
+          render();
+          showToast(`Shortcut name set to "${name}"!`, 'success');
+        },
+
+        runHealthShortcut() {
+          const name = state.profile.shortcutName || 'Sync Steps';
+          window.location.href = `shortcuts://run-shortcut?name=${encodeURIComponent(name)}`;
+        },
+
+        async pasteHealthSteps() {
+          if (navigator.clipboard && navigator.clipboard.readText) {
+            try {
+              const clipText = await navigator.clipboard.readText();
+              const steps = parseStepsText(clipText);
+              if (steps !== null) {
+                const day = getDayData(selectedDate);
+                day.steps = steps;
+                day.stepsSource = 'Apple Health';
+                saveState();
+                render();
+                showToast(`Synced ${steps.toLocaleString()} steps from Apple Health!`, 'success');
+                return;
+              }
+              showToast('Clipboard did not contain a step count — run your Shortcut first.', 'info');
+              return;
+            } catch (err) {
+              // Fall through to input focus fallback if permission declined or unsupported
+            }
+          }
+          const inp = document.getElementById('steps-input');
+          if (inp) {
+            inp.focus();
+            inp.select();
+          }
+          showToast('Tap & hold the Steps box, then select Paste.', 'info');
+        },
+
+        handleStepsPaste(e) {
+          try {
+            const pasted = (e.clipboardData || window.clipboardData).getData('text');
+            const steps = parseStepsText(pasted);
+            if (steps !== null) {
+              e.preventDefault();
+              const day = getDayData(selectedDate);
+              day.steps = steps;
+              day.stepsSource = 'Apple Health';
+              saveState();
+              render();
+              showToast(`Synced ${steps.toLocaleString()} steps from Apple Health!`, 'success');
+            }
+          } catch (err) {}
         },
 
         saveStepsForm(e) {
           e.preventDefault();
-          const val = Math.round(clampNum(document.getElementById('steps-input').value, 0, 200000, 0));
+          const raw = document.getElementById('steps-input').value;
+          const parsed = parseStepsText(raw);
+          const val = parsed !== null ? parsed : 0;
           const day = getDayData(selectedDate);
           day.steps = val;
           day.stepsSource = val > 0 ? 'Manual' : '';
@@ -4318,7 +4338,6 @@
       // Boot sequence
       initPwaIconsAndManifest();
       applyTheme(currentTheme);
-      handleUrlSyncParams();
       if (!state.onboarded) initWelcomeDraft();
       render();
     })();
